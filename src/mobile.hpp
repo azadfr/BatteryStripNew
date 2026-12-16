@@ -56,6 +56,9 @@ bool cryptPacket(bool encrypt,Secret key,Packet& packet,Payload& plain);
 bool processPacket(Slots& slots,Packet& wire,Millis now,Millis ticks);
 class ReceiverSocket {
     std::intptr_t fd=-1;
+    std::array<std::uint32_t,profiles.size()> peerHost{};
+    std::array<std::uint16_t,profiles.size()> peerPort{};
+    std::array<bool,profiles.size()> peerValid{};
 public:
     ReceiverSocket()=default;
     ReceiverSocket(const ReceiverSocket&)=delete;
@@ -65,5 +68,6 @@ public:
     bool openAt(std::uint32_t host);
     bool ready() const {return fd!=-1;}
     bool drain(Slots& slots,Millis ticks);
+    void broadcast(const Slots& slots,const Snapshot& snapshot,Millis now);
 };
 } // namespace wt

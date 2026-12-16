@@ -19,6 +19,11 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
+import android.media.MediaPlayer;
+import android.net.wifi.WifiManager;
+import java.util.HashMap;
+import java.util.Map;
 import java.io.IOException;
 import java.net.DatagramSocket;
 import java.net.SocketTimeoutException;
@@ -34,6 +39,9 @@ public final class SyncService extends Service {
     private static final int ID=102;
     static volatile String status="未启动";
     static volatile boolean running;
+    static volatile String devicesText="本机设备\n同步开始后显示";
+    static final int[] deviceLevels=new int[64];
+    static { java.util.Arrays.fill(deviceLevels,-1); }
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private NotificationManager notifications;
@@ -41,6 +49,10 @@ public final class SyncService extends Service {
     private int level=-1;
     private boolean charging, registered;
     private volatile int generation;
+    private PowerManager.WakeLock wakeLock;
+    private WifiManager.WifiLock wifiLock;
+    private final Map<Integer,Integer> lastLevels=new HashMap<>();
+    private MediaPlayer player;
 
     private Notification notification(String text) {
         int flags=PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
@@ -60,6 +72,10 @@ public final class SyncService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         notifications=getSystemService(NotificationManager.class);
+        PowerManager power=getSystemService(PowerManager.class);
+        wakeLock=power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"WirelessTray:sync");
+        WifiManager wifi=getSystemService(WifiManager.class);
+        wifiLock=wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF,"WirelessTray:wifi");
         notifications.createNotificationChannel(new NotificationChannel(CHANNEL,"电量同步",NotificationManager.IMPORTANCE_LOW));
     }
     @Override public int onStartCommand(Intent intent,int flags,int id) {
@@ -73,6 +89,8 @@ public final class SyncService extends Service {
         catch (IllegalArgumentException e) {stopSelf();return START_NOT_STICKY;}
         generation++;
         running=true;
+        if (wakeLock!=null && !wakeLock.isHeld()) wakeLock.acquire();
+        if (wifiLock!=null && !wifiLock.isHeld()) wifiLock.acquire();
         IntentFilter filter=new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
         if (!registered) {
             if (Build.VERSION.SDK_INT>=33) registerReceiver(receiver,filter,Context.RECEIVER_NOT_EXPORTED);
@@ -96,12 +114,44 @@ public final class SyncService extends Service {
             if (readBattery(it)) schedule(1500);
         }
     };
+    private long interval() {
+        int value=getSharedPreferences("settings",MODE_PRIVATE).getInt("interval",120);
+        return Math.max(1000L,Math.min(86400000L,value*1000L));
+    }
     private void schedule(long delay) {
         ui.removeCallbacks(send);
         ui.postDelayed(send,delay);
     }
+    private void alert(int index,int level) {
+        SharedPreferences p=getSharedPreferences("settings",MODE_PRIVATE);
+        int yellow=p.getInt("yellow",30), red=p.getInt("red",15);
+        int threshold=level<red?red:level<yellow?yellow:0;
+        int previous=lastLevels.containsKey(index)?lastLevels.get(index):101;
+        if (threshold==0) { lastLevels.put(index,level); return; }
+        if (previous<threshold) { lastLevels.put(index,level); return; }
+        lastLevels.put(index,level);
+        boolean soundEnabled=p.getBoolean("sound_"+index,p.getBoolean("sound",false));
+        boolean notifyEnabled=p.getBoolean("notify_"+index,p.getBoolean("notify",true));
+        if (soundEnabled) {
+            String path=p.getString("recording","");
+            if (!path.isEmpty()) try { if (player!=null) player.release(); player=MediaPlayer.create(this,android.net.Uri.parse(path)); if (player!=null) player.start(); } catch (RuntimeException ignored) {}
+        }
+        if (notifyEnabled && notifications.areNotificationsEnabled()) {
+            display("设备 "+(index+1)+" 电量达到 "+threshold+"% 阈值");
+        }
+    }
+    private void updateDevice(int index,int value,boolean power) {
+        if (index>=0 && index<deviceLevels.length) deviceLevels[index]=value;
+        StringBuilder text=new StringBuilder("本机设备  ").append(level).append("%").append(power?"  充电中":"");
+        synchronized (lastLevels) {
+            alert(index,value);
+            text.append("\n电脑端设备");
+            for (Map.Entry<Integer,Integer> e:lastLevels.entrySet()) text.append("\n设备 ").append(e.getKey()+1).append("  ").append(e.getValue()).append("%");
+        }
+        devicesText=text.toString();
+    }
     private final Runnable send=()->{
-        schedule(120000);
+        schedule(interval());
         // Refresh the sticky system reading after sleep even if a change broadcast was deferred.
         readBattery(registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED)));
         if (level<0) {display("暂时无法读取系统电量");return;}
@@ -111,7 +161,7 @@ public final class SyncService extends Service {
         io.execute(()->{
             if (generation!=session) return;
             String result=sync(dest,percent,power);
-            ui.post(()->{if (generation==session) display(result);});
+            ui.post(()->{if (generation==session) { updateDevice(0,percent,power); display(result); }});
         });
     };
 
@@ -131,6 +181,12 @@ public final class SyncService extends Service {
             if (wifi==null) return "等待 Wi-Fi 连接";
             wifi.bindSocket(socket);
             if (dest.exchange(socket,Protocol.payload(System.currentTimeMillis(),percent,power))) {
+                for (int i=0;i<32;i++) try {
+                    Protocol.Status update=dest.receiveStatus(socket);
+                    if (update==null) continue;
+                    final int index=update.index;
+                    ui.post(()->updateDevice(index,update.level,update.charging));
+                } catch (SocketTimeoutException done) { break; }
                 String time=new SimpleDateFormat("HH:mm:ss",Locale.CHINA).format(new Date());
                 return Protocol.NAMES[dest.slot-1]+"  ·  "+percent+"%"+(power?"  充电中":"")+"  ·  "+time+" 电脑已确认";
             }
@@ -150,6 +206,9 @@ public final class SyncService extends Service {
         io.shutdownNow();
         running=false;
         status="同步已停止";
+        if (wakeLock!=null && wakeLock.isHeld()) wakeLock.release();
+        if (wifiLock!=null && wifiLock.isHeld()) wifiLock.release();
+        if (player!=null) { player.release(); player=null; }
         stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();
     }

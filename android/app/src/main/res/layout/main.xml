@@ -17,11 +17,27 @@
         <EditText style="@style/Field" android:id="@+id/code" android:hint="含首位机型编号，可省略短横线"
             android:maxLength="64" android:inputType="textPassword" android:saveEnabled="false"/>
         <CheckBox android:id="@+id/show" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="显示配对码"/>
+        <TextView style="@style/Label" android:labelFor="@id/interval" android:text="读取间隔（秒）"/>
+        <EditText style="@style/Field" android:id="@+id/interval" android:hint="默认 120，范围 1–86400"
+            android:inputType="number" android:maxLength="5" android:digits="0123456789"/>
         <Button android:id="@+id/start" android:layout_width="match_parent" android:layout_height="56dp"
             android:layout_marginTop="12dp" android:text="开始同步" android:backgroundTint="#006E62" android:textColor="#FFFFFF"/>
         <Button android:id="@+id/stop" android:layout_width="match_parent" android:layout_height="52dp"
             android:text="停止同步" style="?android:attr/borderlessButtonStyle" android:textColor="#006E62"/>
+        <TextView style="@style/Label" android:text="移动端告警设置" android:textStyle="bold" android:textColor="#162F38"/>
+        <TextView style="@style/Label" android:labelFor="@id/yellow" android:text="黄色阈值（低于此值）"/>
+        <EditText style="@style/Field" android:id="@+id/yellow" android:inputType="number" android:maxLength="3" android:digits="0123456789"/>
+        <TextView style="@style/Label" android:labelFor="@id/red" android:text="红色阈值（低于此值）"/>
+        <EditText style="@style/Field" android:id="@+id/red" android:inputType="number" android:maxLength="3" android:digits="0123456789"/>
+        <CheckBox android:id="@+id/sound" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="启用电量告警录音"/>
+        <CheckBox android:id="@+id/notify" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="启用电量阈值通知"/>
+        <Button android:id="@+id/record" android:layout_width="match_parent" android:layout_height="52dp"
+            android:text="录制 / 更新告警录音" style="?android:attr/borderlessButtonStyle" android:textColor="#006E62"/>
+        <LinearLayout style="@style/Label" android:id="@+id/deviceSettings" android:orientation="vertical"
+            android:background="@drawable/card" android:padding="14dp">
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="设备电量与独立告警开关" android:textStyle="bold" android:textColor="#162F38"/>
+        </LinearLayout>
         <TextView style="@style/Label" android:textSize="13sp"
-            android:text="仅通过 Wi-Fi 向指定电脑发送电量、充电状态和时间。保持两端在同一可信局域网。重启设备后请重新开始同步。"/>
+            android:text="仅通过 Wi-Fi 向指定电脑发送本机电量、充电状态和时间。电脑端设备状态会回传到本页。前台服务和 Wi-Fi 锁用于降低锁屏后离线概率。"/>
     </LinearLayout>
 </ScrollView>

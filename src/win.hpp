@@ -108,4 +108,10 @@ bool startupEnabled();
 bool lightTheme(bool taskbar);
 Str aliasOf(const Str& id);
 bool storeAlias(const Str& id, const Str& name);
+bool deviceSound(const Str& id);
+bool storeDeviceSound(const Str& id, bool enabled);
+bool saveRecording(bool yellow, const Str& path);
+Str recordingPath(bool yellow);
+bool recordWav(HWND owner, const Str& path);
+void playRecording(const Str& path);
 }

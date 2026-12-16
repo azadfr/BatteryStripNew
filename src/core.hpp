@@ -15,6 +15,8 @@ using Bytes = std::vector<std::uint8_t>;
 struct Options {
     int yellow = 30, red = 15, seconds = 60;
     bool headset = true;
+    bool yellowSound = false, redSound = false;
+    Str yellowRecording, redRecording;
     bool valid() const {
         return red >= 0 && red < yellow && yellow <= 100 && seconds >= 1 && seconds <= 86400;
     }

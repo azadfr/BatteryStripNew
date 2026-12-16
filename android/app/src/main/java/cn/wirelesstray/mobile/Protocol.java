@@ -16,6 +16,10 @@ import javax.crypto.spec.SecretKeySpec;
 
 final class Protocol {
     static final int PORT = 47821, SIZE = 43;
+    static final class Status {
+        final int index, level; final boolean charging;
+        Status(int index, int level, boolean charging) { this.index=index; this.level=level; this.charging=charging; }
+    }
     static final String[] NAMES = {"红米 K80 Pro", "小新 Pad Pro 2022", "魅族 20 classic",
                                    "MEIZU 18 Pro", "小新 Pad 2024"};
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -78,6 +82,22 @@ final class Protocol {
         socket.receive(packet);
         return confirmed(Arrays.copyOf(answer,packet.getLength()),body);
     }
+    Status status(byte[] wire) throws GeneralSecurityException {
+        if (wire.length != SIZE || wire[0]!='W' || wire[1]!='T' || wire[2]!='1' ||
+            wire[3]!='S' || wire[4]!=slot) return null;
+        byte[] body = cipher(Cipher.DECRYPT_MODE,wire).doFinal(Arrays.copyOfRange(wire,17,SIZE));
+        if (body.length != 10 || (body[0]&0xff)>63 || (body[8]&0xff)>100 || (body[9]&0xfe)!=0) return null;
+        return new Status(body[0]&0xff,body[8]&0xff,(body[9]&1)!=0);
+    }
+    Status receiveStatus(DatagramSocket socket) throws IOException, GeneralSecurityException {
+        socket.setSoTimeout(80);
+        byte[] answer=new byte[SIZE];
+        DatagramPacket packet=new DatagramPacket(answer,answer.length);
+        socket.receive(packet);
+        if (packet.getLength()!=SIZE) return null;
+        return status(Arrays.copyOf(answer,SIZE));
+    }
+
     boolean confirmed(byte[] wire, byte[] body) throws GeneralSecurityException {
         if (wire.length!=SIZE || wire[0]!='W' || wire[1]!='T' || wire[2]!='1' ||
             wire[3]!='A' || wire[4]!=slot) return false;

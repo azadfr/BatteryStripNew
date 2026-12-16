@@ -85,6 +85,7 @@ void ReceiverSocket::closeSocket() {
     close(fd);
 #endif
     fd=-1;
+    peerValid.fill(false);
 }
 static bool allowedHost(std::uint32_t host) {
 #if defined(WT_LOOPBACK_TEST) && !defined(_WIN32)
@@ -133,9 +134,34 @@ bool ReceiverSocket::drain(Slots& slots,Millis ticks) {
         Packet wire{};
         std::copy_n(buffer.begin(),wire.size(),wire.begin());
         if (!processPacket(slots,wire,wallMs(),ticks)) continue;
+        const auto index=size_t(wire[4]-1);
+        peerHost[index]=ntohl(peer.sin_addr.s_addr); peerPort[index]=ntohs(peer.sin_port); peerValid[index]=true;
         changed=true;
         sendto(fd,reinterpret_cast<const char*>(wire.data()),int(wire.size()),0,addr,length);
     }
     return changed;
+}
+
+void ReceiverSocket::broadcast(const Slots& slots,const Snapshot& snapshot,Millis now) {
+    if (!ready()) return;
+    // One encrypted status frame per visible device. The recipient slot in the
+    // header selects the paired key. The index is stable within this update and
+    // lets Android show all computer-side devices without exposing addresses.
+    for (size_t recipient=0;recipient<slots.size();++recipient) {
+        if (!peerValid[recipient] || !slots[recipient].key) continue;
+        for (size_t index=0;index<snapshot.devices.size() && index<64;++index) {
+            const auto& d=snapshot.devices[index];
+            if (!validLevel(d.level)) continue;
+            Packet wire{}; wire[0]='W'; wire[1]='T'; wire[2]='1'; wire[3]='S'; wire[4]=std::uint8_t(recipient+1);
+            if (!randomBytes(wire.data()+5,12)) continue;
+            Payload body{};
+            body[0]=std::uint8_t(index);
+            for (int n=7;n>=1;--n) body[n]=std::uint8_t((now>>(8*(7-n)))&255);
+            body[8]=std::uint8_t(d.level); body[9]=d.detail.find(L"充电中")!=Str::npos?1:0;
+            if (!cryptPacket(true,*slots[recipient].key,wire,body)) continue;
+            sockaddr_in peer{}; peer.sin_family=AF_INET; peer.sin_port=htons(peerPort[recipient]); peer.sin_addr.s_addr=htonl(peerHost[recipient]);
+            sendto(fd,reinterpret_cast<const char*>(wire.data()),int(wire.size()),0,reinterpret_cast<sockaddr*>(&peer),sizeof(peer));
+        }
+    }
 }
 } // namespace wt

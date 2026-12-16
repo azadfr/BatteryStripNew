@@ -53,6 +53,10 @@ void fillOptions(HWND h,Options o,bool run) {
     SetDlgItemInt(h,ED_SECONDS,o.seconds,FALSE);
     CheckDlgButton(h,CHECK_RUN,run?BST_CHECKED:BST_UNCHECKED);
     CheckDlgButton(h,CHECK_HEADSET,o.headset?BST_CHECKED:BST_UNCHECKED);
+    CheckDlgButton(h,CHECK_SOUND_YELLOW,o.yellowSound?BST_CHECKED:BST_UNCHECKED);
+    CheckDlgButton(h,CHECK_SOUND_RED,o.redSound?BST_CHECKED:BST_UNCHECKED);
+    SetDlgItemTextW(h,BTN_RECORD_YELLOW,o.yellowRecording.empty()?L"录音黄色阈值":L"重新录音");
+    SetDlgItemTextW(h,BTN_RECORD_RED,o.redRecording.empty()?L"录音红色阈值":L"重新录音");
 }
 int number(HWND h,int id) {
     wchar_t buf[32]={};
@@ -61,7 +65,10 @@ int number(HWND h,int id) {
 }
 Options readFields(HWND h) {
     return {number(h,ED_YELLOW),number(h,ED_RED),number(h,ED_SECONDS),
-            IsDlgButtonChecked(h,CHECK_HEADSET)==BST_CHECKED};
+            IsDlgButtonChecked(h,CHECK_HEADSET)==BST_CHECKED,
+            IsDlgButtonChecked(h,CHECK_SOUND_YELLOW)==BST_CHECKED,
+            IsDlgButtonChecked(h,CHECK_SOUND_RED)==BST_CHECKED,
+            recordingPath(true),recordingPath(false)};
 }
 void validate(HWND h) {
     Options o=readFields(h);
@@ -81,6 +88,11 @@ INT_PTR CALLBACK settingsDialog(HWND h,UINT m,WPARAM w,LPARAM) {
     }
     if (m==WM_COMMAND) {
         if (HIWORD(w)==EN_CHANGE) {validate(h);return TRUE;}
+        if (LOWORD(w)==BTN_RECORD_YELLOW || LOWORD(w)==BTN_RECORD_RED) {
+            bool yellow=LOWORD(w)==BTN_RECORD_YELLOW; Str path=recordingPath(yellow);
+            if (recordWav(h,path) && saveRecording(yellow,path)) { SetDlgItemTextW(h,LOWORD(w),L"重新录音"); MessageBoxW(h,L"录音已保存，点击保存后生效。",title,MB_OK|MB_ICONINFORMATION); }
+            else error(h,L"无法录音，请检查麦克风权限或音频设备。"); return TRUE;
+        }
         if (LOWORD(w)==BTN_NAMES || LOWORD(w)==BTN_COPY || LOWORD(w)==BTN_MOBILE) {
             SendMessageW(GetParent(h),settingsAction,LOWORD(w),reinterpret_cast<LPARAM>(h));
             return TRUE;
@@ -119,8 +131,9 @@ INT_PTR CALLBACK namesDialog(HWND h,UINT m,WPARAM w,LPARAM l) {
     if (i>=list->size()) return FALSE;
     const auto& item=list->at(i);
     if (m==WM_INITDIALOG || (LOWORD(w)==CB_DEVICE && HIWORD(w)==CBN_SELCHANGE)) {
-        SetDlgItemTextW(h,ED_ALIAS,aliasOf(item.id).c_str());return TRUE;
+        SetDlgItemTextW(h,ED_ALIAS,aliasOf(item.id).c_str()); CheckDlgButton(h,CHECK_DEVICE_SOUND,deviceSound(item.id)?BST_CHECKED:BST_UNCHECKED); return TRUE;
     }
+    if (LOWORD(w)==CHECK_DEVICE_SOUND) { storeDeviceSound(item.id,IsDlgButtonChecked(h,CHECK_DEVICE_SOUND)==BST_CHECKED); return TRUE; }
     if (LOWORD(w)==BTN_CLEAR) {SetDlgItemTextW(h,ED_ALIAS,L"");return TRUE;}
     if (LOWORD(w)==IDOK) {
         wchar_t text[64]={};GetDlgItemTextW(h,ED_ALIAS,text,64);
@@ -156,6 +169,7 @@ struct App {
     Worker worker{};
     HICON icon=nullptr;
     bool added=false,version4=false,dialog=false;
+    std::map<Str,int> alertLevels;
     Color previous=Color::normal;
     bool previousLight=false;
     ULONGLONG ignoreHover=0;
@@ -185,10 +199,20 @@ struct App {
             DestroyIcon(next); added=false; SetTimer(hwnd,iconRetry,4000,nullptr);
         }
     }
+    void checkAlerts() {
+        for (const auto& d:hardware.devices) {
+            if (!validLevel(d.level)) continue;
+            int previous=alertLevels[d.id];
+            if (deviceSound(d.id) && opt.yellowSound && d.level<opt.yellow && (previous==0 || previous>=opt.yellow)) playRecording(opt.yellowRecording);
+            if (deviceSound(d.id) && opt.redSound && d.level<opt.red && (previous==0 || previous>=opt.red)) playRecording(opt.redRecording);
+            alertLevels[d.id]=d.level;
+        }
+    }
     void rebuild() {
         auto now=GetTickCount64();
         snapshot=hardware;
         mobile.addTo(snapshot,now);
+        mobile.socket.broadcast(mobile.slots,snapshot,now);
         snapshot.applyNames(aliasOf);
         snapshot.finish();
         snapshot.diagnostics+=L"\r\n当前列表（未包含硬件路径、序列号、蓝牙地址或配对码）\r\n";
@@ -277,6 +301,7 @@ struct App {
         case dataMessage:{
             std::unique_ptr<Snapshot> incoming(reinterpret_cast<Snapshot*>(l));
             hardware=std::move(*incoming);
+            checkAlerts();
             SYSTEMTIME now{};GetLocalTime(&now);
             wchar_t time[20];swprintf(time,20,L"%02d:%02d:%02d",now.wHour,now.wMinute,now.wSecond);
             panel.updated=time;panel.initial=panel.busy=false;
