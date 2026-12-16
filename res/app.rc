@@ -1,0 +1,68 @@
+#pragma code_page(65001)
+#include <windows.h>
+#include "ids.h"
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+ICON_APP ICON "app.ico"
+1 RT_MANIFEST "app.manifest"
+1 VERSIONINFO
+ FILEVERSION 1,1,0,0
+ PRODUCTVERSION 1,1,0,0
+ FILEOS 0x40004
+ FILETYPE 1
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+   BLOCK "080404B0"
+   BEGIN
+    VALUE "FileDescription", "无线设备电量\0"
+    VALUE "FileVersion", "1.1.0\0"
+    VALUE "InternalName", "WirelessTray\0"
+    VALUE "OriginalFilename", "WirelessTray.exe\0"
+    VALUE "ProductName", "无线设备电量\0"
+    VALUE "ProductVersion", "1.1.0\0"
+   END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+    VALUE "Translation", 0x0804, 1200
+ END
+END
+
+DLG_SETTINGS DIALOGEX 0, 0, 268, 230
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "无线设备电量  ·  设置"
+FONT 9, "Microsoft YaHei UI"
+BEGIN
+    GROUPBOX "图标颜色", -1, 10, 7, 248, 78
+    LTEXT "黄色阈值", -1, 21, 26, 50, 12
+    EDITTEXT ED_YELLOW, 73, 23, 39, 15, ES_NUMBER | ES_CENTER | WS_TABSTOP
+    LTEXT "%", -1, 116, 26, 12, 12
+    LTEXT "红色阈值", -1, 143, 26, 47, 12
+    EDITTEXT ED_RED, 193, 23, 39, 15, ES_NUMBER | ES_CENTER | WS_TABSTOP
+    LTEXT "%", -1, 236, 26, 12, 12
+    LTEXT "取所有有效读数中的最低值，低于阈值时变色。", -1, 21, 48, 228, 13
+    LTEXT "红色优先。未上报的设备不参与判断。", -1, 21, 63, 228, 13
+    LTEXT "读取间隔", -1, 16, 99, 52, 12
+    EDITTEXT ED_SECONDS, 73, 96, 55, 15, ES_NUMBER | ES_CENTER | WS_TABSTOP
+    LTEXT "秒   （1 – 86400）", -1, 134, 99, 117, 12
+    AUTOCHECKBOX "登录 Windows 时自动启动", CHECK_RUN, 16, 122, 232, 13
+    AUTOCHECKBOX "系统无读数时尝试 vivo 和 Bose 耳机专用查询", CHECK_HEADSET, 16, 142, 239, 13
+    LTEXT "", LABEL_WARNING, 16, 166, 237, 28
+    PUSHBUTTON "恢复默认值", BTN_RESET, 12, 199, 69, 19
+    DEFPUSHBUTTON "保存", IDOK, 138, 199, 56, 19
+    PUSHBUTTON "取消", IDCANCEL, 201, 199, 56, 19
+END
+
+DLG_RECEIVER DIALOGEX 0,0,290,172
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "无线设备电量  ·  接收器命名"
+FONT 9, "Microsoft YaHei UI"
+BEGIN
+    LTEXT "USB 设备", -1, 14, 12, 255, 13
+    COMBOBOX CB_DEVICE, 14, 28, 262, 130, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "显示名称  ·  可以直接输入，留空恢复自动识别", -1, 14, 56, 261, 13
+    COMBOBOX CB_ALIAS, 14, 72, 262, 100, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP
+    LTEXT "给未识别的接收器命名后，它会出现在列表中。命名不会改变电量读取方式。请根据插拔前后的设备列表确认接收器。", -1, 14, 97, 262, 36
+    DEFPUSHBUTTON "保存", IDOK, 155, 141, 57, 19
+    PUSHBUTTON "取消", IDCANCEL, 219, 141, 57, 19
+END

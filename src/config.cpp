@@ -1,0 +1,60 @@
+#include <initguid.h>
+#include "win.hpp"
+
+namespace wt {
+namespace {
+constexpr wchar_t key[]=L"Software\\WirelessTray";
+constexpr wchar_t run[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr wchar_t aliases[]=L"Software\\WirelessTray\\Receivers";
+constexpr wchar_t personal[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+constexpr wchar_t app[]=L"WirelessTray";
+Str readText(const wchar_t* path,const wchar_t* value) {
+    wchar_t buf[1024]={};
+    DWORD size=sizeof(buf);
+    if (RegGetValueW(HKEY_CURRENT_USER,path,value,RRF_RT_REG_SZ,nullptr,buf,&size)!=ERROR_SUCCESS) return {};
+    return buf;
+}
+bool writeText(const wchar_t* path,const wchar_t* value,const Str& text) {
+    if (text.empty()) {
+        auto status=RegDeleteKeyValueW(HKEY_CURRENT_USER,path,value);
+        return status==ERROR_SUCCESS || status==ERROR_FILE_NOT_FOUND || status==ERROR_PATH_NOT_FOUND;
+    }
+    return RegSetKeyValueW(HKEY_CURRENT_USER,path,value,REG_SZ,text.c_str(),DWORD((text.size()+1)*sizeof(wchar_t)))==ERROR_SUCCESS;
+}
+Str startupCommand() {
+    wchar_t path[1024];
+    DWORD n=GetModuleFileNameW(nullptr,path,1024);
+    if (!n || n>=1024) return {};
+    return L"\"" + Str(path,n) + L"\"";
+}
+}
+bool startupEnabled() {
+    auto value=readText(run,app);
+    return !value.empty() && _wcsicmp(value.c_str(),startupCommand().c_str())==0;
+}
+Options loadOptions() {
+    DWORD data[4]={},size=sizeof(data);
+    if (RegGetValueW(HKEY_CURRENT_USER,key,L"Options1",RRF_RT_REG_BINARY,nullptr,data,&size)!=ERROR_SUCCESS ||
+        size!=sizeof(data) || data[3]>1) return {};
+    Options o{int(data[0]),int(data[1]),int(data[2]),bool(data[3])};
+    return o.valid()?o:Options{};
+}
+bool saveOptions(Options opt,bool startup) {
+    if (!opt.valid()) return false;
+    Str prev=readText(run,app),next=startup?startupCommand():Str{};
+    if (startup && (next.empty() || next.size()>260)) return false;
+    if (prev!=next && !writeText(run,app,next)) return false;
+    DWORD data[]={DWORD(opt.yellow),DWORD(opt.red),DWORD(opt.seconds),DWORD(opt.headset)};
+    if (RegSetKeyValueW(HKEY_CURRENT_USER,key,L"Options1",REG_BINARY,data,sizeof(data))==ERROR_SUCCESS) return true;
+    if (prev!=next) writeText(run,app,prev);
+    return false;
+}
+bool lightTheme(bool taskbar) {
+    DWORD light=0,n=sizeof(light);
+    RegGetValueW(HKEY_CURRENT_USER,personal,taskbar?L"SystemUsesLightTheme":L"AppsUseLightTheme",
+                 RRF_RT_REG_DWORD,nullptr,&light,&n);
+    return light!=0;
+}
+Str aliasOf(const Str& id) { return readText(aliases,id.c_str()); }
+bool storeAlias(const Str& id,const Str& name) { return !id.empty() && writeText(aliases,id.c_str(),name); }
+}

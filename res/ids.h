@@ -1,0 +1,12 @@
+#define ICON_APP 101
+#define DLG_SETTINGS 102
+#define DLG_RECEIVER 103
+#define ED_YELLOW 110
+#define ED_RED 111
+#define ED_SECONDS 112
+#define CHECK_RUN 113
+#define CHECK_HEADSET 114
+#define LABEL_WARNING 115
+#define BTN_RESET 116
+#define CB_DEVICE 120
+#define CB_ALIAS 121
