@@ -1,4 +1,5 @@
 #include "../src/art.hpp"
+#include "../src/mobile.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <random>
@@ -187,7 +188,55 @@ static void robustness() {
         CHECK(lit>size*size/6 && lit<size*size*3/4);
     }
 }
+static void namingAndMobile() {
+    Snapshot base;
+    base.devices={{L"BT-a",L"vivo TWS 3",L"蓝牙",Kind::headset,81},
+                  {L"usb-a",L"Mouse",L"2.4 GHz",Kind::mouse,62},
+                  {L"BT-b",L"vivo TWS 3",L"蓝牙",Kind::headset,50}};
+    auto shown=base;
+    std::map<Str,Str> names{{L"BT-a",L" 测试  "},{L"usb-a",L"测试"},{L"BT-b",L"测试 · 1"}};
+    shown.applyNames([&](const Str& id){return names[id];});
+    shown.finish();
+    CHECK(shown.devices[0].name==L"测试 · 2");
+    CHECK(shown.devices[1].name==L"测试 · 3");
+    CHECK(shown.devices[2].name==L"测试 · 1");
+    CHECK(shown.devices[1].kind==Kind::headset && shown.minimum()==50);
+    CHECK(vivo3(base.devices[0].name));
+    CHECK(cleanName(L"　 \t ").empty());
+    CHECK(cleanName(L"　 a\rb ").compare(L"a b")==0);
+    base.applyNames([](const Str&){return L"  ";});
+    CHECK(base.devices[1].name==L"Mouse");
+    CHECK(privateV4(0x0affffff) && privateV4(0xc0a80001) && privateV4(0xac100000) && privateV4(0xac1fffff));
+    CHECK(!privateV4(0xac0fffff) && !privateV4(0xac200000) && !privateV4(0x7f000001) && !privateV4(0x08080808));
+    Slots slots{};
+    for (size_t i=0;i<slots.size();++i) {
+        auto& item=slots[i];
+        Payload body{{0,0,0,0,0,2,0,1,std::uint8_t(i*25),std::uint8_t(i%2)}};
+        CHECK(!item.update(body,1,20));
+        CHECK(!item.update(body,251074,20));
+        CHECK(item.update(body,131073,20));
+        CHECK(!item.update(body,131073,21));
+        CHECK(item.row(i,21).level==int(i*25));
+        CHECK(item.row(i,21).name==profiles[i].name);
+        CHECK(item.charging==(i%2==1));
+        body[7]=2;body[8]=101;
+        CHECK(!item.update(body,131074,22));
+        body[8]=55;body[9]=2;
+        CHECK(!item.update(body,131074,22));
+        CHECK(!item.expire(20+expiryMs-1));
+        base.devices.push_back(item.row(i,21));
+    }
+    CHECK(base.minimum()==0);
+    for (size_t i=0;i<slots.size();++i) {
+        CHECK(slots[i].expire(20+expiryMs));
+        CHECK(!slots[i].expire(21+expiryMs));
+        base.devices[3+i]=slots[i].row(i,21+expiryMs);
+        CHECK(contains(base.devices[3+i].detail,L"离线"));
+    }
+    CHECK(base.minimum()==50);
+}
 int main() {
+    namingAndMobile();
     options();multipleDevices();packets();headphones();robustness();
     std::printf("PASS  %d assertions\n",checks);
 }

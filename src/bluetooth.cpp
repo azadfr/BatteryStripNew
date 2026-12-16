@@ -221,6 +221,8 @@ void readBluetooth(PollContext& c) {
         if (!row) continue;
         auto& d=*row;
         if (c.opt.headset && !validLevel(d.level)) headsetBattery(l,d,c.stop);
+        // Keep hardware lookup independent from the presentation key.
+        d.id=L"BT-"+(l.classic && l.address?std::to_wstring(l.address):id);
         c.bluetooth[id]=c.snapshot.devices.size();
         c.snapshot.devices.push_back(d);
     }

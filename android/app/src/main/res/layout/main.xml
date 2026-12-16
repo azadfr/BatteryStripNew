@@ -1,0 +1,27 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:fillViewport="true" android:clipToPadding="false">
+    <LinearLayout android:orientation="vertical" android:padding="24dp"
+        android:layout_width="match_parent" android:layout_height="wrap_content">
+        <TextView style="@style/Label" android:text="WIRELESSTRAY" android:letterSpacing="0.16"
+            android:textSize="12sp" android:textStyle="bold" android:textColor="#006E62"/>
+        <TextView style="@style/Label" android:text="电量同步" android:textSize="29sp"
+            android:layout_marginTop="6dp" android:textColor="#162F38" android:textStyle="bold"/>
+        <TextView style="@style/Label" android:id="@+id/status" android:background="@drawable/card"
+            android:textColor="#00584F" android:padding="18dp" android:text="未启动" android:accessibilityLiveRegion="polite"/>
+        <TextView style="@style/Label" android:text="在电脑端打开「设置 → 移动设备」，启用接收并为本机生成配对码。"/>
+        <TextView style="@style/Label" android:labelFor="@id/host" android:text="电脑 IPv4 地址"/>
+        <EditText style="@style/Field" android:id="@+id/host" android:hint="例如 192.168.1.20"
+            android:digits="0123456789." android:maxLength="15" android:inputType="textNoSuggestions"/>
+        <TextView style="@style/Label" android:labelFor="@id/code" android:text="本机配对码"/>
+        <EditText style="@style/Field" android:id="@+id/code" android:hint="含首位机型编号，可省略短横线"
+            android:maxLength="64" android:inputType="textPassword" android:saveEnabled="false"/>
+        <CheckBox android:id="@+id/show" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="显示配对码"/>
+        <Button android:id="@+id/start" android:layout_width="match_parent" android:layout_height="56dp"
+            android:layout_marginTop="12dp" android:text="开始同步" android:backgroundTint="#006E62" android:textColor="#FFFFFF"/>
+        <Button android:id="@+id/stop" android:layout_width="match_parent" android:layout_height="52dp"
+            android:text="停止同步" style="?android:attr/borderlessButtonStyle" android:textColor="#006E62"/>
+        <TextView style="@style/Label" android:textSize="13sp"
+            android:text="仅通过 Wi-Fi 向指定电脑发送电量、充电状态和时间。保持两端在同一可信局域网。重启设备后请重新开始同步。"/>
+    </LinearLayout>
+</ScrollView>

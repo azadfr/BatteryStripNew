@@ -1,61 +1,75 @@
-# 构建与验证
+# WirelessTray 1.2.0 构建与验证
 
-## 设计
+## 通信选择
 
-先确定应用结构。托盘只有一个图标，图标不表达设备位置和各自的电量进度。悬停窗口按物理设备逐行展示，可滚动，在鼠标移入面板后继续可见。采集线程每轮给窗口发送一份新列表，主线程只负责窗口、设置、托盘和颜色判断。查询之间等待 Windows 事件，设备变更、手动刷新、恢复和设置变更可以提前唤醒。常驻时没有浏览器、脚本解释器和循环启动的子进程。
+目标是让三部手机、两台平板同时向一个 Windows 托盘程序提供电量。评估重点是跨系统的读取可行性、五台设备同时使用时的维护成本和后台运行限制。以下为实现依据与工程判断，未做真机耗电或时延对比。
 
-基于上述需求，采用 C++17 和 Win32。Windows 原生 API 能直接访问托盘、注册表、HID 和蓝牙，构建时静态链接 MinGW 运行库，运行时只依赖系统组件。本次构建的未签名 x64 图形程序为 342016 字节，即 334 KiB。文件大小不能用来推算工作集、耗电或 CPU 占用，尚无 Windows 真机资源测量。
+| 项目 | Wi-Fi 局域网 | 蓝牙 |
+| --- | --- | --- |
+| 获取电量 | 每台设备通过 Android 标准电池接口读取本机电量 | 原程序优先使用 Windows 属性与 GATT。无法确认五个系统均把自身电量作为外设服务提供 |
+| 多设备接入 | 一个电脑端口，五份独立配对信息。电脑可接网线 | 系统直接提供电量时接入简单。自建 BLE 服务还需要维护广播、连接、重连与权限 |
+| 环境要求 | 需要同一可互访网络、地址配置和入站防火墙许可 | 无须同一网络，适合离开路由器时使用 |
+| 能耗和后台限制 | 已连 Wi-Fi 时低频发送小包。休眠可延迟，前台服务使用常驻通知 | BLE 低频传输有节能潜力。自建安卓服务仍受系统后台策略影响 |
 
-| 文件 | 职责 |
-| --- | --- |
-| `src/core.hpp` | 参数约束、连接状态筛选、同名设备区分、最低电量、报文验证、ATK/VXE NK BITMOUSE 报文生成与解析、两种耳机的流式解析 |
-| `src/main.cpp` | 单实例、托盘菜单、工作线程、合并刷新、休眠恢复、设置和诊断 |
-| `src/panel.cpp`、`src/art.hpp` | GDI 双缓冲面板、翻页、按 DPI 定位、固定双环及颜色 |
-| `src/config.cpp` | 当前用户首选项、接收器别名、登录自启 |
-| `src/bluetooth.cpp` | 设备容器和服务节点归并、连接状态、Windows 电量、GATT、耳机专用读取 |
-| `src/hid.cpp` | 按 USB 父设备归组、检查报告描述符、读取声明的电量字段、受限型号的专用查询 |
-| `res`、`tools/icon.cpp` | 中文对话框、清单、版本信息和独立绘制的应用图标 |
+采用 Wi-Fi 单播和原生安卓应用。用户指定机型与对应配对码，避免依赖不同 ROM 的型号字符串或未公开接口。电脑端原有耳机、键盘、鼠标蓝牙和 HID 路径继续使用。
+
+实现参考 [Android 电池状态](https://developer.android.com/training/monitoring-device-state/battery-monitoring)、[连接设备前台服务](https://developer.android.com/develop/background-work/services/fgs/service-types)、[Network.bindSocket](https://developer.android.com/reference/android/net/Network)、[蓝牙权限](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions) 和 [Microsoft CNG 认证加密](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/ns-bcrypt-bcrypt_authenticated_cipher_mode_info)。
 
 ## 构建
 
-在 Windows 的 MSYS2 UCRT64 终端中，安装 GNU Make 和 MinGW-w64 GCC 后进入本目录执行以下命令。日常使用程序无需这些工具。
+所有命令的工作目录均为本文件所在的 source 目录。构建产物不会随源码提供。
 
-```sh
+### Windows x64
+
+1. 将 MSYS2 安装到 C:\msys64，或将环境变量 MSYS2_ROOT 指向安装目录。在 UCRT64 终端执行下列命令。
+
+~~~sh
 pacman -S --needed make mingw-w64-ucrt-x86_64-gcc
-make CROSS= all test windows-test
-```
+make -j2 CROSS= all test windows-test
+~~~
 
-Linux 交叉编译使用 GNU Make、原生 g++ 和 x86_64-w64-mingw32 工具链，使用如下命令。
+2. 也可以装好上述依赖后在 Windows 命令提示符使用 build.cmd windows。输出为 out/WirelessTray.exe。请先退出旧版本，再运行新程序。程序未签名。可选的 python tests/check_binary.py 需要 pefile。
+3. Linux 原生测试执行 make test。若安装了 MinGW-w64 交叉工具链，可用 make -j4 all test out/windows-smoke.exe out/crypto-tests.exe。请在 Windows 上运行两个 Windows 测试程序。
 
-```sh
-make -j4 all test out/windows-smoke.exe
-```
+### Android 8.0 及以上
 
-若 Debian 环境已安装 MinGW-w64 POSIX 变体，可直接指定编译器运行以下命令。
+1. 准备 JDK 17、Gradle 8.9、Android SDK Platform 35 和 Build Tools 35.0.0。设置 JAVA_HOME、ANDROID_HOME，并将 Java、Gradle 的 bin 目录加入 PATH。使用 Android Gradle Plugin 8.7.3，项目没有捆绑 Gradle Wrapper。首次构建需要访问 Google Maven、Gradle 插件仓库等依赖源。
+2. 执行 gradle -p android :app:assembleDebug，或在 Windows 命令提示符执行 build.cmd android。两端开发环境均就绪时可以直接执行 build.cmd。
+3. 输出为 android/app/build/outputs/apk/debug/app-debug.apk。用于本机测试的调试签名 APK 可安装到全部五台设备。使用不同签名重新构建后，旧 APK 可能无法直接覆盖安装。正式发布时应使用自己的发布签名并保管好密钥。
+4. .github/workflows/windows.yml 提供两端独立的 CI 任务。启用时需将 source 的内容作为仓库根目录。未代为上传仓库或触发构建。
 
-```sh
-make -j4 WINCXX=x86_64-w64-mingw32-g++-posix WINCC=x86_64-w64-mingw32-gcc-posix all test out/windows-smoke.exe
-```
+## 实现与数据
 
-输出为 `out/WirelessTray.exe`。图标已随源码提供。需要重新生成时运行 `make icon`。可选的 `python3 tests/check_binary.py` 使用 pefile 检查成品结构。Windows CI 工作流在 `.github/workflows/windows.yml`，已提供配置，未在外部仓库触发。
+- src/main.cpp 将硬件原始快照与移动数据合并，再按设备标识加载名称、排序和区分重名。设置窗口使用稳定列表，保存后立刻重新生成显示快照。src/config.cpp 沿用旧版 Receivers 注册表子项以兼容原 USB 标识。蓝牙设备的键使用 BT- 前缀，移动设备使用 MOBILE-1 至 MOBILE-5。名称不会改变设备分类和硬件探测。
+- src/bluetooth.cpp 与 src/hid.cpp 采集原始读数。src/panel.cpp 负责悬停窗口和图标。src/mobile.cpp 负责绑定选择、配对、注册表存取和 DPAPI。src/mobile.hpp 包含五个机型定义、有效期和数值校验。src/transport.cpp 为非阻塞 UDP 与加密收发，Windows 使用 CNG，Linux 互通测试使用 OpenSSL。
+- android/app/src/main 包含设置界面、同步前台服务及 Java 报文实现。应用仅从可见界面启动同步，使用 connectedDevice 服务类型，选择 Wi-Fi 网络绑定 UDP 套接字。系统可能暂停或终止服务。手机端不使用持续唤醒锁。目标 API 35，提升目标版本时请重新核对局域网权限要求。
+- 接收默认关闭。启用时仅绑定所选私网 IPv4 的 UDP 47821。托盘线程每 500 毫秒处理最多 24 个数据包，地址绑定失败后间隔约 15 秒重试。退出时关闭套接字。接收状态独立于外设读取周期。
+- 每个数据包 43 字节。前 5 字节为 ASCII 的 WT1R 或 WT1A 和一字节设备编号 1–5，作为 AES-GCM 的附加认证数据。其后依次为随机 12 字节 nonce、10 字节密文、16 字节认证标签。明文为大端 Unix 毫秒时间戳 8 字节、电量 0–100 和充电标记 0/1。回执使用新的 nonce 和同一明文。配对码中的首位指定机型，其余 32 个十六进制字符表示 128 位随机密钥。
+- 仅接受时间误差不超过 120 秒、当前接收会话内时间戳严格递增的数据。时间戳不跨重启持久化。配对码只应提供给对应设备。重新配对即撤销原密钥，设备显示名按机型编号保留。
 
-## 本次验证记录
+## 验证范围
 
-| 项目 | 结果 |
+| 项目 | 本次结果 |
 | --- | --- |
-| Linux 原生核心测试 | 通过，1,702,607 项断言。覆盖阈值与读数边界、设备分类、K902Pro 有线 USB 过滤、NK NANO 接收器匹配、BITMOUSE 命令校验和回包解析、既有 HID 协议、耳机报文、随机字节和图标形状 |
-| 地址与未定义行为检查 | 核心测试在 AddressSanitizer 和 UndefinedBehaviorSanitizer 下通过。未做 Windows 进程的内存泄漏测试 |
-| x64 构建 | 本次执行环境没有 MinGW-w64 Windows 交叉编译器，因此未生成新的 Windows EXE；不得将压缩包中原 1.0.0 EXE 当作本次更新版本 |
-| 成品静态检查 | 尚未执行；需在 Windows MSYS2 UCRT64 或安装 MinGW-w64 的 Linux 环境构建后检查 |
-| Windows 桌面与外设 | 当前环境为 Linux，无法运行真实 Windows 托盘及蓝牙设备。VXE V3 PRO NK 需在用户设备上验收；K902Pro USB 过滤和协议解析已有核心单元测试 |
+| Linux 原生核心测试 | 通过 1,702,684 项断言，含蓝牙、HID、别名、同名、五个机型、过期读数、最低电量和原有报文测试 |
+| Java 与 C++ 互通 | 通过。JDK 运行安卓端 Protocol 报文代码，通过本地 UDP 回环向 C++ 发送五组数据并验证加密回执，同时验证非法密钥、篡改和重复报文。测试使用模拟电量，未加载 Android 系统服务 |
+| 内存与未定义行为 | 核心和通信测试的 ASan / UBSan 通过。运行环境不支持 LeakSanitizer，已关闭泄漏检查 |
+| 资源与语法 | 检查 Android XML、布局 ID 和 Java 语法。未进行 Android SDK 编译与安装 |
+| 平台验证 | 本环境无 MinGW-w64、Windows 桌面或 Android SDK。未生成 EXE、APK，未运行 Windows CNG、托盘、实际蓝牙或五台移动设备。各系统锁屏后台可靠性及 VXE V3 PRO NK 实机表现待测 |
 
-### 建议的 Windows 验收
+在 Linux 安装 g++、OpenSSL 开发包、JDK 17 以上及 Python 3 后运行以下命令。
 
-1. 在不同缩放比例和浅深色任务栏下检查悬停、固定、翻页、关闭、退出和资源管理器重启恢复。可用 `make CROSS= windows-test` 单独验证本机对话框、图标、长列表、资源回收和 Esc。测试不会连接外设，也不会修改自启。
-2. 插入 VXE V3 PRO NK 的 `373B:1216` 接收器，确认列表显示 ATK / VXE NK 鼠标，并将电量与 ATK HUB 的读数对照。再连接 K902Pro 蓝牙，确认只出现蓝牙设备；改用 USB 有线时，K902Pro 不应出现在无线设备列表中。
-3. 把黄线设成与红线相等或更低，确认禁止保存。移动两条线跨过当前最低读数，确认图标按最低值整体变色。断开最低值的设备，刷新后确认不再影响图标。
-4. 分别用两把键盘测试蓝牙与接收器。出现多个同名接收器时按插拔前后的变化命名。接收器未拔、外设已关机时不应把超时或空报文识别成 0%。部分接收器会保留旧值，此时需要用实际报文进一步判断。
-5. 开启自启后注销并登录，确认单实例。关闭自启后重复操作。检查保存间隔和阈值是否仍有效。
+~~~sh
+make test
+python3 tests/interop.py
+~~~
+
+### 实机验收建议
+
+1. 在 Windows 连接蓝牙与 2.4 GHz 外设。分别改名、设置相同名称、重启、清空还原，核对读数和类别。检查旧版右键入口已经移除，设置中可复制诊断，诊断内没有配对码或网络地址。
+2. 依次为五台设备配对，对比每台系统电量和充电状态。锁屏至少 10 分钟，记录最近回执是否更新。关闭某台设备 Wi-Fi，确认 8 分钟后离线且不再影响最低值。重新联网后核对读数恢复。
+3. 解除单台配对，检查原码失效且另外四台仍能上报。测试电脑休眠、切换网卡地址、停用和重新启用接收。手机端检查停止通知操作。
+4. 核对 K902Pro 仅显示蓝牙连接，VXE V3 PRO NK 接收器的电量与厂商软件一致。检查阈值、自启、分页、颜色和 DPI 缩放。
 
 ## 协议边界与参考资料
 

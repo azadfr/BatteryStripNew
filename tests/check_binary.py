@@ -14,7 +14,7 @@ assert not pe.get_warnings(), pe.get_warnings()
 imports = {i.dll.decode('ascii').lower() for i in pe.DIRECTORY_ENTRY_IMPORT}
 expected = {'advapi32.dll','bluetoothapis.dll','bthprops.cpl','cfgmgr32.dll','comctl32.dll',
            'gdi32.dll','hid.dll','kernel32.dll','msvcrt.dll','ole32.dll','setupapi.dll',
-           'shcore.dll','shell32.dll','user32.dll','ws2_32.dll','ucrtbase.dll'}
+           'shcore.dll','shell32.dll','user32.dll','ws2_32.dll','ucrtbase.dll','bcrypt.dll','crypt32.dll','iphlpapi.dll'}
 unknown = {n for n in imports - expected if not n.startswith('api-ms-win-')}
 assert not unknown, unknown
 resources = {}
@@ -22,11 +22,12 @@ for typ in pe.DIRECTORY_ENTRY_RESOURCE.entries:
     for name in typ.directory.entries:
         data = name.directory.entries[0].data.struct
         resources[typ.id,name.id] = pe.get_data(data.OffsetToData,data.Size)
-for kind in [(3,1),(14,101),(16,1),(24,1),(5,102),(5,103)]:
+for kind in [(3,1),(14,101),(16,1),(24,1),(5,102),(5,103),(5,104)]:
     assert kind in resources
-for label in ('黄色阈值','红色阈值','读取间隔','自动启动','保存','取消'):
+for label in ('黄色阈值','红色阈值','读取间隔','自动启动','保存','取消','设备名称','移动设备','复制设备诊断'):
     assert label.encode('utf-16le') in resources[5,102]
-assert '接收器命名'.encode('utf-16le') in resources[5,103]
+assert '悬停面板显示名称'.encode('utf-16le') in resources[5,103]
+assert '生成配对码'.encode('utf-16le') in resources[5,104]
 manifest = et.fromstring(resources[24,1])
 assert manifest.find('.//{*}requestedExecutionLevel').get('level')=='asInvoker'
 assert manifest.find('.//{*}dpiAwareness').text=='PerMonitorV2'

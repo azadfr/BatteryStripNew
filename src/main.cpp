@@ -1,4 +1,5 @@
 #include "panel.hpp"
+#include "mobile_win.hpp"
 #include "../res/ids.h"
 #include <commctrl.h>
 #include <windowsx.h>
@@ -10,7 +11,8 @@
 namespace wt {
 namespace {
 constexpr UINT trayMessage=WM_APP+1, dataMessage=WM_APP+2, readingMessage=WM_APP+3;
-constexpr UINT deviceTimer=1,iconRetry=2;
+constexpr UINT deviceTimer=1,iconRetry=2,mobileTimer=3;
+constexpr UINT settingsAction=WM_APP+4;
 constexpr wchar_t windowClass[]=L"WirelessTray.Controller.1";
 constexpr wchar_t title[]=L"无线设备电量";
 constexpr wchar_t singleton[]=L"Local\\WirelessTray.5DD4B62C-8521-4789-BB6E-2616DC22828C";
@@ -30,14 +32,10 @@ unsigned __stdcall poll(void* arg) {
         PostMessageW(worker.owner,readingMessage,0,0);
         PollContext c(loadOptions(),worker.stop);
         auto& s=c.snapshot;
-        s.diagnostics=L"WirelessTray 1.1.0   接口诊断\r\n";
+        s.diagnostics=L"WirelessTray 1.2.0   接口诊断\r\n";
         readBluetooth(c);
         if (!c.stopping()) readReceivers(c);
         if (c.stopping()) break;
-        s.finish();
-        s.diagnostics+=L"\r\n当前列表（未包含硬件路径、序列号和蓝牙地址）\r\n";
-        for (auto& d:s.devices)
-            s.diagnostics+=d.name+L"    "+percent(d.level)+L"    "+d.detail+L"\r\n";
         auto result=new Snapshot(std::move(s));
         if (!PostMessageW(worker.owner,dataMessage,0,reinterpret_cast<LPARAM>(result))) delete result;
         // Coalesce refresh requests. Never allow parallel polling of one receiver.
@@ -83,6 +81,10 @@ INT_PTR CALLBACK settingsDialog(HWND h,UINT m,WPARAM w,LPARAM) {
     }
     if (m==WM_COMMAND) {
         if (HIWORD(w)==EN_CHANGE) {validate(h);return TRUE;}
+        if (LOWORD(w)==BTN_NAMES || LOWORD(w)==BTN_COPY || LOWORD(w)==BTN_MOBILE) {
+            SendMessageW(GetParent(h),settingsAction,LOWORD(w),reinterpret_cast<LPARAM>(h));
+            return TRUE;
+        }
         if (LOWORD(w)==BTN_RESET) {fillOptions(h,Options{},false);validate(h);return TRUE;}
         if (LOWORD(w)==IDCANCEL) {EndDialog(h,IDCANCEL);return TRUE;}
         if (LOWORD(w)==IDOK) {
@@ -98,31 +100,31 @@ INT_PTR CALLBACK settingsDialog(HWND h,UINT m,WPARAM w,LPARAM) {
     return FALSE;
 }
 
-using Receivers=std::vector<Receiver>;
-INT_PTR CALLBACK aliasDialog(HWND h,UINT m,WPARAM w,LPARAM l) {
-    auto list=reinterpret_cast<Receivers*>(GetWindowLongPtrW(h,DWLP_USER));
+using DeviceList=std::vector<Device>;
+INT_PTR CALLBACK namesDialog(HWND h,UINT m,WPARAM w,LPARAM l) {
+    auto list=reinterpret_cast<const DeviceList*>(GetWindowLongPtrW(h,DWLP_USER));
     if (m==WM_INITDIALOG) {
-        list=reinterpret_cast<Receivers*>(l);
+        list=reinterpret_cast<const DeviceList*>(l);
         SetWindowLongPtrW(h,DWLP_USER,l);
-        for (const auto& r:*list) SendDlgItemMessageW(h,CB_DEVICE,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(r.title.c_str()));
-        for (auto name:{L"VXE V3 PRO NK",L"RK R75 PRO",L"RK R75 PRO V2",L"VGN 蜻蜓 3 Pro"})
-            SendDlgItemMessageW(h,CB_ALIAS,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(name));
-        SendDlgItemMessageW(h,CB_ALIAS,CB_LIMITTEXT,60,0);
+        for (const auto& d:*list) {
+            Str label=d.name+L"    |    "+d.detail;
+            SendDlgItemMessageW(h,CB_DEVICE,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
+        }
+        SendDlgItemMessageW(h,ED_ALIAS,EM_SETLIMITTEXT,60,0);
         SendDlgItemMessageW(h,CB_DEVICE,CB_SETCURSEL,0,0);
     }
-    if (m==WM_CLOSE || (m==WM_COMMAND && LOWORD(w)==IDCANCEL)) {EndDialog(h,IDCANCEL); return TRUE;}
+    if (m==WM_CLOSE || (m==WM_COMMAND && LOWORD(w)==IDCANCEL)) {EndDialog(h,IDCANCEL);return TRUE;}
     if (!list || (m!=WM_INITDIALOG && m!=WM_COMMAND)) return FALSE;
     size_t i=size_t(SendDlgItemMessageW(h,CB_DEVICE,CB_GETCURSEL,0,0));
     if (i>=list->size()) return FALSE;
-    auto& item=list->at(i);
+    const auto& item=list->at(i);
     if (m==WM_INITDIALOG || (LOWORD(w)==CB_DEVICE && HIWORD(w)==CBN_SELCHANGE)) {
-        SetDlgItemTextW(h,CB_ALIAS,aliasOf(item.id).c_str());return TRUE;
+        SetDlgItemTextW(h,ED_ALIAS,aliasOf(item.id).c_str());return TRUE;
     }
+    if (LOWORD(w)==BTN_CLEAR) {SetDlgItemTextW(h,ED_ALIAS,L"");return TRUE;}
     if (LOWORD(w)==IDOK) {
-        wchar_t text[64]={};GetDlgItemTextW(h,CB_ALIAS,text,64);
-        Str name=text;
-        while (!name.empty() && name.back()==' ') name.pop_back();
-        if (!storeAlias(item.id,name)) {error(h,L"无法保存接收器名称。");return TRUE;}
+        wchar_t text[64]={};GetDlgItemTextW(h,ED_ALIAS,text,64);
+        if (!storeAlias(item.id,cleanName(text))) {error(h,L"无法保存设备名称。");return TRUE;}
         EndDialog(h,IDOK);return TRUE;
     }
     return FALSE;
@@ -146,7 +148,9 @@ struct App {
     HWND hwnd=nullptr;
     UINT explorer=RegisterWindowMessageW(L"TaskbarCreated");
     Options opt=loadOptions();
-    Snapshot snapshot;
+    Snapshot hardware,snapshot;
+    Mobile mobile;
+    Millis nextAge=0;
     Panel panel;
     Handle stop{CreateEventW(nullptr,TRUE,FALSE,nullptr)},refresh{CreateEventW(nullptr,FALSE,FALSE,nullptr)};
     Worker worker{};
@@ -181,6 +185,37 @@ struct App {
             DestroyIcon(next); added=false; SetTimer(hwnd,iconRetry,4000,nullptr);
         }
     }
+    void rebuild() {
+        auto now=GetTickCount64();
+        snapshot=hardware;
+        mobile.addTo(snapshot,now);
+        snapshot.applyNames(aliasOf);
+        snapshot.finish();
+        snapshot.diagnostics+=L"\r\n当前列表（未包含硬件路径、序列号、蓝牙地址或配对码）\r\n";
+        for (const auto& d:snapshot.devices)
+            snapshot.diagnostics+=d.name+L"    "+percent(d.level)+L"    "+d.detail+L"\r\n";
+        updateIcon();
+        if (panel.shown()) panel.show(panel.pinned,true);
+    }
+    void settingsTool(HWND h,UINT id) {
+        if (id==BTN_COPY) {
+            if (panel.initial) error(h,L"正在进行首次读取，请稍后重试。");
+            else if (!copyToClipboard(h,snapshot.diagnostics)) error(h,L"无法打开剪贴板，请稍后重试。");
+            else MessageBoxW(h,L"已复制设备名称、接口参数和本次读数。分享前可删除自定义名称。",title,MB_OK|MB_ICONINFORMATION);
+        } else if (id==BTN_NAMES) {
+            auto list=snapshot.devices; // A poll can complete while the dialog is open.
+            if (list.empty()) {error(h,L"暂无设备。请连接设备或等待首次上报后重试。");return;}
+            auto result=DialogBoxParamW(instance,MAKEINTRESOURCEW(DLG_NAMES),h,namesDialog,reinterpret_cast<LPARAM>(&list));
+            if (result==IDOK) rebuild();
+            if (result==-1) error(h,L"无法打开设备名称设置。");
+        } else if (id==BTN_MOBILE) {
+            SetTimer(hwnd,mobileTimer,500,nullptr);
+            auto result=DialogBoxParamW(instance,MAKEINTRESOURCEW(DLG_MOBILE),h,mobileDialog,reinterpret_cast<LPARAM>(&mobile));
+            if (!mobile.host) KillTimer(hwnd,mobileTimer);
+            rebuild();
+            if (result==-1) error(h,L"无法打开移动设备设置。");
+        }
+    }
     void menu(POINT point) {
         panel.hide();
         dialog=true;
@@ -189,8 +224,6 @@ struct App {
         AppendMenuW(menu,MF_STRING,menuRefresh,L"立即刷新");
         AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
         AppendMenuW(menu,MF_STRING,menuSettings,L"设置…");
-        AppendMenuW(menu,MF_STRING,menuReceiver,L"接收器命名…");
-        AppendMenuW(menu,MF_STRING,menuCopy,L"复制设备诊断");
         AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
         AppendMenuW(menu,MF_STRING,menuExit,L"退出");
         SetForegroundWindow(hwnd);
@@ -212,18 +245,6 @@ struct App {
             INT_PTR status=DialogBoxParamW(instance,MAKEINTRESOURCEW(DLG_SETTINGS),hwnd,settingsDialog,0);
             if (status==IDOK) {opt=loadOptions();updateIcon();SetEvent(refresh.h);}
             if (status==-1) error(hwnd,L"无法打开设置。");
-        } else if (id==menuReceiver) {
-            auto list=snapshot.receivers; // stable even if a scan completes during the dialog
-            if (list.empty()) error(hwnd,L"暂未发现 USB HID 设备。请插入接收器后刷新。");
-            else {
-                auto result=DialogBoxParamW(instance,MAKEINTRESOURCEW(DLG_RECEIVER),hwnd,aliasDialog,reinterpret_cast<LPARAM>(&list));
-                if (result==IDOK) SetEvent(refresh.h);
-                if (result==-1) error(hwnd,L"无法打开接收器列表。");
-            }
-        } else if (id==menuCopy) {
-            if (panel.initial) error(hwnd,L"正在进行首次读取，请稍后重试。");
-            else if (!copyToClipboard(hwnd,snapshot.diagnostics)) error(hwnd,L"无法打开剪贴板，请稍后重试。");
-            else MessageBoxW(hwnd,L"已复制设备名称、接口参数和本次读数。分享前可删除自定义名称。",title,MB_OK|MB_ICONINFORMATION);
         }
         dialog=false;ignoreHover=GetTickCount64()+450;
     }
@@ -245,6 +266,9 @@ struct App {
             }
             return 0;
         }
+        case settingsAction:
+            if (dialog) settingsTool(reinterpret_cast<HWND>(l),UINT(w));
+            return 0;
         case WM_COMMAND: command(LOWORD(w));return 0;
         case readingMessage:
             panel.busy=true;
@@ -252,25 +276,32 @@ struct App {
             return 0;
         case dataMessage:{
             std::unique_ptr<Snapshot> incoming(reinterpret_cast<Snapshot*>(l));
-            snapshot=std::move(*incoming);
+            hardware=std::move(*incoming);
             SYSTEMTIME now{};GetLocalTime(&now);
             wchar_t time[20];swprintf(time,20,L"%02d:%02d:%02d",now.wHour,now.wMinute,now.wSecond);
             panel.updated=time;panel.initial=panel.busy=false;
-            updateIcon();
-            if (panel.shown()) panel.show(panel.pinned,true);
+            mobile.tick(GetTickCount64());
+            rebuild();
             return 0;
         }
         case WM_SETTINGCHANGE:case WM_THEMECHANGED:case WM_DISPLAYCHANGE:
             if (panel.window) {updateIcon(true);if(panel.shown())panel.show(panel.pinned,true);}
             return 0;
         case WM_POWERBROADCAST:
-            if (w==PBT_APMRESUMEAUTOMATIC || w==PBT_APMRESUMESUSPEND) SetTimer(hwnd,deviceTimer,1300,nullptr);
+            if (w==PBT_APMRESUMEAUTOMATIC || w==PBT_APMRESUMESUSPEND) {
+                if (mobile.host) {mobile.tick(GetTickCount64());rebuild();}
+                SetTimer(hwnd,deviceTimer,1300,nullptr);
+            }
             return TRUE;
         case WM_DEVICECHANGE:
             if (w==DBT_DEVNODES_CHANGED || w==DBT_DEVICEARRIVAL || w==DBT_DEVICEREMOVECOMPLETE)
                 SetTimer(hwnd,deviceTimer,900,nullptr);
             return TRUE;
         case WM_TIMER:
+            if (w==mobileTimer && mobile.host) {
+                auto now=GetTickCount64();
+                if (mobile.tick(now) || now>=nextAge) {nextAge=now+30000;rebuild();}
+            }
             if (w==deviceTimer) {KillTimer(hwnd,deviceTimer);SetEvent(refresh.h);}
             if (w==iconRetry) updateIcon(true);
             return 0;
@@ -304,6 +335,8 @@ struct App {
             error(nullptr,L"无法创建托盘窗口。");return 1;
         }
         panel.busy=true;
+        mobile.load();
+        if (mobile.host) SetTimer(hwnd,mobileTimer,500,nullptr);
         updateIcon();
         worker={hwnd,stop.h,refresh.h};
         Handle thread(reinterpret_cast<HANDLE>(_beginthreadex(nullptr,0,poll,&worker,0,nullptr)));

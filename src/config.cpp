@@ -5,6 +5,7 @@ namespace wt {
 namespace {
 constexpr wchar_t key[]=L"Software\\WirelessTray";
 constexpr wchar_t run[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+// Preserve the registry path for existing USB aliases. New BT and mobile IDs are namespaced.
 constexpr wchar_t aliases[]=L"Software\\WirelessTray\\Receivers";
 constexpr wchar_t personal[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
 constexpr wchar_t app[]=L"WirelessTray";

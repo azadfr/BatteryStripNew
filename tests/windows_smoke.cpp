@@ -12,6 +12,7 @@ int main() {
     CHECK(owner);
     HWND dlg=CreateDialogParamW(h,MAKEINTRESOURCEW(DLG_SETTINGS),owner,settingsDialog,0);
     CHECK(dlg);
+    CHECK(GetDlgItem(dlg,BTN_NAMES) && GetDlgItem(dlg,BTN_COPY) && GetDlgItem(dlg,BTN_MOBILE));
     fillOptions(dlg,Options{},false);
     CHECK(IsWindowEnabled(GetDlgItem(dlg,IDOK)));
     SetDlgItemTextW(dlg,ED_RED,L"30");
@@ -25,11 +26,20 @@ int main() {
     CHECK(IsWindowEnabled(GetDlgItem(dlg,IDOK)));
     CHECK(readFields(dlg).seconds==75);
     DestroyWindow(dlg);
-    Receivers items={{L"demo1",L"First"},{L"demo2",L"Second"}};
-    dlg=CreateDialogParamW(h,MAKEINTRESOURCEW(DLG_RECEIVER),owner,aliasDialog,reinterpret_cast<LPARAM>(&items));
+    DeviceList items={{L"demo1",L"First",L"蓝牙",Kind::mouse,99},
+                      {L"demo2",L"Second",L"2.4 GHz",Kind::keyboard,30}};
+    dlg=CreateDialogParamW(h,MAKEINTRESOURCEW(DLG_NAMES),owner,namesDialog,reinterpret_cast<LPARAM>(&items));
     CHECK(dlg);
     CHECK(SendDlgItemMessageW(dlg,CB_DEVICE,CB_GETCOUNT,0,0)==2);
-    CHECK(SendDlgItemMessageW(dlg,CB_ALIAS,CB_GETCOUNT,0,0)>=2);
+    SetDlgItemTextW(dlg,ED_ALIAS,L"示例");
+    SendMessageW(dlg,WM_COMMAND,BTN_CLEAR,0);
+    CHECK(GetWindowTextLengthW(GetDlgItem(dlg,ED_ALIAS))==0);
+    DestroyWindow(dlg);
+    Mobile mobile;
+    dlg=CreateDialogParamW(h,MAKEINTRESOURCEW(DLG_MOBILE),owner,mobileDialog,reinterpret_cast<LPARAM>(&mobile));
+    CHECK(dlg && SendDlgItemMessageW(dlg,CB_PROFILE,CB_GETCOUNT,0,0)==5);
+    CHECK(!IsWindowEnabled(GetDlgItem(dlg,BTN_DISABLE)));
+    CHECK(!IsWindowEnabled(GetDlgItem(dlg,BTN_FORGET)));
     DestroyWindow(dlg);
     for(auto state:{Color::normal,Color::yellow,Color::red}) for (bool light:{false,true}) {
         HICON icon=trayIcon(state,light,32);
@@ -38,7 +48,7 @@ int main() {
     Snapshot s;Options o;Panel p;
     CHECK(p.create(owner,&s,&o));
     for (int i=0;i<128;i++)
-        s.devices.push_back({std::to_wstring(i),L"Simulated",L"HID",Kind(i%4),i-1});
+        s.devices.push_back({std::to_wstring(i),L"Simulated",L"HID",Kind(i%6),i-1});
     s.finish();p.updated=L"12:00:00";p.initial=false;
     p.show(false);UpdateWindow(p.window);
     CHECK(p.shown() && p.capacity>0 && p.capacity<p.count());

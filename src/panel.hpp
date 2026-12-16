@@ -4,7 +4,7 @@
 #include <shellapi.h>
 
 namespace wt {
-constexpr UINT menuRefresh=10,menuSettings=11,menuReceiver=12,menuCopy=13,menuExit=14,menuList=15;
+constexpr UINT menuRefresh=10,menuSettings=11,menuExit=14,menuList=15;
 constexpr UINT trayId=1;
 struct Panel {
     HWND owner=nullptr,window=nullptr;

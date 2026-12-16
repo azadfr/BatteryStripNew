@@ -245,22 +245,19 @@ void readReceivers(PollContext& c) {
         c.snapshot.problem=L"无法枚举 HID 设备";
         return;
     }
-    size_t index=0;
     for (auto& [id,g]:groups) {
         if (c.stopping()) break;
-        Str alias=aliasOf(id);
         Str title=g.pair+L"   "+(g.product.empty()?L"USB HID":g.product);
         // K902Pro's USB identity is its wired personality, not a wireless
-        // receiver. Keep it out of both the receiver picker and the device
+        // receiver. Keep it out of the device
         // list; its connected Bluetooth root is enumerated separately.
         if (k902WiredUsb(g.pair,g.product)) {
             c.snapshot.diagnostics+=L"\r\n"+title+L"    USB 有线连接，已隐藏；仅通过蓝牙显示电量\r\n"+g.notes;
             continue;
         }
-        c.snapshot.receivers.push_back({id,std::to_wstring(++index)+L".   "+title});
         Str name=displayName(g.product);
         Kind kind=classify(name);
-        bool wireless=receiverName(name) || g.wireless || !g.privateEndpoints.empty() || !alias.empty();
+        bool wireless=receiverName(name) || g.wireless || !g.privateEndpoints.empty();
         if (g.pair==L"391D:1A03") { name=L"VGN 蜻蜓 3 Pro"; kind=Kind::mouse; }
         if (g.privateEndpoints.size()==1) {
             auto& ep=g.privateEndpoints.front();
@@ -293,7 +290,6 @@ void readReceivers(PollContext& c) {
                 else g.notes+=L"  未收到有效的电量回复\r\n";
             } else if (!allowed) g.notes+=L"  接口不符合型号条件，已跳过私有查询\r\n";
         } else if (g.privateEndpoints.size()>1) g.notes+=L"  多个候选接口，已跳过私有查询\r\n";
-        if (!alias.empty()) {name=alias;kind=classify(name);}
         if (kind==Kind::other) {
             if (g.keyboard && !g.mouse) kind=Kind::keyboard;
             else if (g.mouse && !g.keyboard) kind=Kind::mouse;

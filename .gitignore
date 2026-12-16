@@ -1,2 +1,8 @@
 /out/
 *.zip
+.gradle/
+.idea/
+local.properties
+build/
+*.keystore
+*.jks

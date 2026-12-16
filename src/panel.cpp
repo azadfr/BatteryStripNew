@@ -58,6 +58,9 @@ void symbol(HDC dc,int x,int y,Kind kind,int dpi,COLORREF color) {
     } else if (kind==Kind::headset) {
         Arc(dc,x+s(2),y+s(2),x+s(23),y+s(23),x+s(25),y+s(13),x,y+s(13));
         box(2,12,8,22,4);box(17,12,23,22,4);
+    } else if (kind==Kind::phone || kind==Kind::tablet) {
+        int left=kind==Kind::phone?6:2;
+        box(left,1,25-left,24,5);line(11,20,14,20);
     } else {
         box(1,6,21,20,4);line(24,11,24,15);line(6,13,14,13);
     }
@@ -171,7 +174,7 @@ void Panel::paint() {
         symbol(dc,s(18),y+s(16),d.kind,dpi,p.sub);
         label(d.name,body,p.fg,s(56),y+s(6),w-s(92),y+s(31));
         Str detail=d.detail;
-        if (!known && !contains(detail,L"未上报") && !contains(detail,L"休眠")) detail+=L"  ·  未上报电量";
+        if (!known && !contains(detail,L"未上报") && !contains(detail,L"休眠") && !contains(detail,L"离线")) detail+=L"  ·  未上报电量";
         label(detail,small,p.sub,s(56),y+s(30),w-s(86),y+s(50));
         label(percent(d.level),number,ink,w-s(85),y+s(7),w-s(20),y+s(34),DT_RIGHT);
         if (known) {

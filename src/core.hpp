@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cwctype>
 #include <optional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -40,24 +41,33 @@ inline int lowerKnown(int a, int b) {
 }
 inline Str percent(int n) { return validLevel(n) ? std::to_wstring(n) + L"%" : L"—"; }
 
-enum class Kind { mouse, keyboard, headset, other };
+enum class Kind { mouse, keyboard, headset, other, phone, tablet };
 struct Device {
     Str id, name, detail;
     Kind kind = Kind::other;
     int level = -1;
 };
-struct Receiver {
-    Str id, title;
-};
+inline Str cleanName(Str s) {
+    for (auto& c:s) if (c<32 || c==127) c=L' ';
+    auto first=s.find_first_not_of(L" 　");
+    if (first==Str::npos) return {};
+    return s.substr(first,s.find_last_not_of(L" 　")-first+1);
+}
 struct Snapshot {
     std::vector<Device> devices;
-    std::vector<Receiver> receivers;
     Str diagnostics;
     Str problem;
     int minimum() const {
         int m = -1;
         for (const auto& d : devices) m = lowerKnown(m, d.level);
         return m;
+    }
+    template<class Lookup>
+    void applyNames(Lookup lookup) {
+        for (auto& d:devices) {
+            Str alias=cleanName(lookup(d.id));
+            if (!alias.empty()) d.name=alias;
+        }
     }
     void finish() {
         std::sort(devices.begin(), devices.end(), [](const Device& a, const Device& b){
@@ -66,10 +76,11 @@ struct Snapshot {
             return a.id < b.id;
         });
         // Physical devices with the same display name must stay separate.
-        for (size_t a = 0, b; a < devices.size(); a = b) {
-            b = a + 1;
-            while (b < devices.size() && devices[b].name == devices[a].name) ++b;
-            if (b > a+1) for (size_t i=a; i<b; ++i) devices[i].name += L" · " + std::to_wstring(i-a+1);
+        std::map<Str,int> counts,seen;
+        for (const auto& d:devices) ++counts[d.name];
+        for (auto& d:devices) if (counts[d.name]>1) {
+            Str base=d.name;
+            do { d.name=base+L" · "+std::to_wstring(++seen[base]); } while (counts.count(d.name));
         }
     }
 };
