@@ -61,12 +61,23 @@ public final class SyncService extends Service {
     private WifiManager.WifiLock wifiLock;
 
     private MediaPlayer player;
+    private android.media.AudioFocusRequest focusRequest;
+    private AudioJob activeJob;
+    private final Runnable audioTimeout=()->{if(activeJob!=null){DebugLog.add(this,"audio timeout");finishAudio(activeJob,false);}};
+    private void releaseFocus(){
+        if(focusRequest!=null){getSystemService(android.media.AudioManager.class).abandonAudioFocusRequest(focusRequest);focusRequest=null;}
+    }
+    private String runtimeState(){PowerManager pm=getSystemService(PowerManager.class);return " interactive="+pm.isInteractive()+" idle="+pm.isDeviceIdleMode()+" wakeHeld="+(wakeLock!=null&&wakeLock.isHeld())+" batteryExempt="+pm.isIgnoringBatteryOptimizations(getPackageName());}
+
     private static final class AudioJob { final long id; final int band; final String path; AudioJob(long i,int b,String p){id=i;band=b;path=p;} }
     private final java.util.ArrayDeque<AudioJob> audioQueue=new java.util.ArrayDeque<>();
     private final Map<Long,Integer> pending=new HashMap<>();
     private final Map<Long,Long> retryAfter=new HashMap<>();
     private void finishAudio(AudioJob job,boolean ok) {
+        ui.removeCallbacks(audioTimeout);
+        activeJob=null;
         if(player!=null) {player.release();player=null;}
+        releaseFocus();
         pending.remove(job.id);
         if(ok) soundBands.put(job.id,job.band);
         else retryAfter.put(job.id,android.os.SystemClock.elapsedRealtime()+10000);
@@ -78,11 +89,19 @@ public final class SyncService extends Service {
     private void playNext() {
         if(player!=null || audioQueue.isEmpty()) return;
         AudioJob job=audioQueue.remove();
+        activeJob=job;
         String path=job.path;
-        DebugLog.add(this,"audio prepare id="+job.id+" band="+job.band);
+        DebugLog.add(this,"audio prepare id="+job.id+" band="+job.band+runtimeState());
         try {
+            android.media.AudioAttributes attributes=new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build();
+            focusRequest=new android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attributes).setOnAudioFocusChangeListener(change->{if(activeJob==job && (change==android.media.AudioManager.AUDIOFOCUS_LOSS || change==android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT))finishAudio(job,false);},ui).build();
+            int focus=getSystemService(android.media.AudioManager.class).requestAudioFocus(focusRequest);
+            DebugLog.add(this,"audio focus="+focus+runtimeState());
+            if(focus!=android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED){finishAudio(job,false);return;}
             player=new MediaPlayer();
-            player.setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build());
+            player.setWakeMode(this,PowerManager.PARTIAL_WAKE_LOCK);
+            player.setAudioAttributes(attributes);
+            ui.postDelayed(audioTimeout,30000);
             player.setDataSource(new java.io.File(android.net.Uri.parse(path).getPath()).getAbsolutePath());
             player.setOnCompletionListener(m->{if(player==m)finishAudio(job,true);});
             player.setOnErrorListener((m,a,b)->{android.util.Log.e("WirelessTray","Playback error "+a+":"+b);if(player==m)finishAudio(job,false);return true;});
@@ -126,7 +145,7 @@ public final class SyncService extends Service {
         if (intent!=null && "stop".equals(intent.getAction())) {stopSelf();return START_NOT_STICKY;}
         status="正在连接电脑…";
         if (Build.VERSION.SDK_INT>=29)
-            startForeground(ID,notification(status),ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+            startForeground(ID,notification(status),ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE | ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         else startForeground(ID,notification(status));
         SharedPreferences prefs=getSharedPreferences("settings",MODE_PRIVATE);
         try {target=new Protocol(prefs.getString("host",""),prefs.getString("code",""));}
@@ -134,6 +153,7 @@ public final class SyncService extends Service {
         generation++;
         remoteSeconds=prefs.getInt("interval",120);refreshSerial=-1;nextRead=0;
         running=true;
+        DebugLog.add(this,"foreground service started types=connectedDevice|mediaPlayback"+runtimeState());
         if (wakeLock!=null && !wakeLock.isHeld()) wakeLock.acquire();
         if (wifiLock!=null && !wifiLock.isHeld()) wifiLock.acquire();
         IntentFilter filter=new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
@@ -156,7 +176,7 @@ public final class SyncService extends Service {
     }
     private final BroadcastReceiver receiver=new BroadcastReceiver(){
         @Override public void onReceive(Context context,Intent it) {
-            if (readBattery(it)) {if(level>=0) updateDevice(SELF,level,charging);schedule(0);}
+            if (readBattery(it)) {DebugLog.add(SyncService.this,"battery broadcast level="+level+runtimeState());if(level>=0) updateDevice(SELF,level,charging);schedule(0);}
         }
     };
     private long interval() {
@@ -177,7 +197,7 @@ public final class SyncService extends Service {
         int oldSound=soundBands.getOrDefault(index,0),oldNotice=noticeBands.getOrDefault(index,0);
         String path=p.getString("recording","");
         if(!path.isEmpty() && !new java.io.File(android.net.Uri.parse(path).getPath()).isFile()) path="";
-        DebugLog.add(this,"check id="+index+" name="+deviceName(index)+" level="+level+" yellow="+yellow+" red="+red+" source=local globalSound="+p.getBoolean("sound",false)+" override="+p.contains("sound_"+index)+" effectiveSound="+soundEnabled+" notify="+notifyEnabled+" band="+band+" previous="+oldSound+" pending="+pending.containsKey(index)+" fileExists="+!path.isEmpty()+" mediaVolume="+getSystemService(android.media.AudioManager.class).getStreamVolume(android.media.AudioManager.STREAM_MUSIC));
+        DebugLog.add(this,"check id="+index+" name="+deviceName(index)+" level="+level+" yellow="+yellow+" red="+red+" source=local globalSound="+p.getBoolean("sound",false)+" override="+p.contains("sound_"+index)+" effectiveSound="+soundEnabled+" notify="+notifyEnabled+" band="+band+" previous="+oldSound+" pending="+pending.containsKey(index)+" fileExists="+!path.isEmpty()+runtimeState()+" mediaVolume="+getSystemService(android.media.AudioManager.class).getStreamVolume(android.media.AudioManager.STREAM_MUSIC));
         if(!soundEnabled || band<oldSound) soundBands.put(index,soundEnabled?band:0);
         noticeBands.put(index,notifyEnabled&&notifications.areNotificationsEnabled()?band:0);
         if(soundEnabled && band>oldSound && !path.isEmpty() && !pending.containsKey(index) && android.os.SystemClock.elapsedRealtime()>=retryAfter.getOrDefault(index,0L)) {pending.put(index,band);audioQueue.add(new AudioJob(index,band,path));DebugLog.add(this,"audio queued id="+index);playNext();}
@@ -201,6 +221,7 @@ public final class SyncService extends Service {
         devicesText=text.toString();
     }
     private final Runnable send=()->{
+        if(!running)return;
         schedule(2000);
         for(Map.Entry<Long,Long> e:seen.entrySet()) if(e.getKey()!=SELF && android.os.SystemClock.elapsedRealtime()-e.getValue()>90000) deviceLevels.put(e.getKey(),-1);
         // Refresh the sticky system reading after sleep even if a change broadcast was deferred.
@@ -216,7 +237,7 @@ public final class SyncService extends Service {
         io.execute(()->{
             if (generation!=session) { ui.post(()->inFlight=false); return; }
             String result=sync(dest,percent,power,session);
-            ui.post(()->{inFlight=false; if (generation==session) { if(result.endsWith("电脑已确认")){ failures=0; lastConfirmed=android.os.SystemClock.elapsedRealtime(); display(result); } else { failures++; display(lastConfirmed>0 && android.os.SystemClock.elapsedRealtime()-lastConfirmed<90000 ? "连接波动，正在重试（"+failures+"）" : result); } if(nextRead==0) schedule(0); }});
+            ui.post(()->{inFlight=false; if (running && generation==session) { if(result.endsWith("电脑已确认")){ failures=0; lastConfirmed=android.os.SystemClock.elapsedRealtime(); display(result); } else { failures++; display(lastConfirmed>0 && android.os.SystemClock.elapsedRealtime()-lastConfirmed<90000 ? "连接波动，正在重试（"+failures+"）" : result); } if(nextRead==0) schedule(0); }});
         });
     };
 
@@ -239,8 +260,8 @@ public final class SyncService extends Service {
                 for (int i=0;i<129;i++) try {
                     Protocol.Status update=dest.receiveStatus(socket);
                     if (update==null) continue;
-                    if(update.seconds>0) {ui.post(()->{if(generation==session){if(remoteSeconds!=update.seconds || refreshSerial!=update.refresh){remoteSeconds=update.seconds;refreshSerial=update.refresh;nextRead=0;schedule(0);}}});continue;}
-                    ui.post(()->{if (generation==session) {long own=0xcbf29ce484222325L; for(char c:("MOBILE-"+dest.slot).toCharArray()){own^=c;own*=0x100000001b3L;} if(update.name!=null) names.put(update.index==own?SELF:update.index,update.name); else if(update.index!=own) updateDevice(update.index,update.level,update.charging);}});
+                    if(update.seconds>0) {ui.post(()->{if(running && generation==session){if(remoteSeconds!=update.seconds || refreshSerial!=update.refresh){remoteSeconds=update.seconds;refreshSerial=update.refresh;nextRead=0;schedule(0);}}});continue;}
+                    ui.post(()->{if (running && generation==session) {long own=0xcbf29ce484222325L; for(char c:("MOBILE-"+dest.slot).toCharArray()){own^=c;own*=0x100000001b3L;} if(update.name!=null) names.put(update.index==own?SELF:update.index,update.name); else if(update.index!=own) updateDevice(update.index,update.level,update.charging);}});
                 } catch (SocketTimeoutException done) { break; }
                 String time=new SimpleDateFormat("HH:mm:ss",Locale.CHINA).format(new Date());
                 return Protocol.NAMES[dest.slot-1]+"  ·  "+percent+"%"+(power?"  充电中":"")+"  ·  "+time+" 电脑已确认";
@@ -257,7 +278,10 @@ public final class SyncService extends Service {
     @Override public void onDestroy() {
         generation++;
         if(networkCallback!=null)getSystemService(ConnectivityManager.class).unregisterNetworkCallback(networkCallback);
+        DebugLog.add(this,"service destroyed"+runtimeState());
         audioQueue.clear();
+        activeJob=null;
+        releaseFocus();
         ui.removeCallbacksAndMessages(null);
         if (registered) unregisterReceiver(receiver);
         io.shutdownNow();
