@@ -25,14 +25,17 @@
         <Button android:id="@+id/stop" android:layout_width="match_parent" android:layout_height="52dp"
             android:text="停止同步" style="?android:attr/borderlessButtonStyle" android:textColor="#006E62"/>
         <TextView style="@style/Label" android:text="移动端告警设置" android:textStyle="bold" android:textColor="#162F38"/>
-        <TextView style="@style/Label" android:labelFor="@id/yellow" android:text="黄色阈值（低于此值）"/>
+        <TextView style="@style/Label" android:labelFor="@id/yellow" android:text="黄色阈值（达到或低于此值）"/>
         <EditText style="@style/Field" android:id="@+id/yellow" android:inputType="number" android:maxLength="3" android:digits="0123456789"/>
-        <TextView style="@style/Label" android:labelFor="@id/red" android:text="红色阈值（低于此值）"/>
+        <TextView style="@style/Label" android:labelFor="@id/red" android:text="红色阈值（达到或低于此值）"/>
         <EditText style="@style/Field" android:id="@+id/red" android:inputType="number" android:maxLength="3" android:digits="0123456789"/>
         <CheckBox android:id="@+id/sound" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="启用电量告警录音"/>
         <CheckBox android:id="@+id/notify" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="启用电量阈值通知"/>
         <Button android:id="@+id/record" android:layout_width="match_parent" android:layout_height="52dp"
             android:text="录制 / 更新告警录音" style="?android:attr/borderlessButtonStyle" android:textColor="#006E62"/>
+        <Button android:id="@+id/saveAlerts" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="保存告警设置"/>
+        <CheckBox android:id="@+id/debug" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="启用 Debug 告警日志"/>
+        <Button android:id="@+id/copyDebug" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="查看 / 复制调试日志"/>
         <LinearLayout style="@style/Label" android:id="@+id/deviceSettings" android:orientation="vertical"
             android:background="@drawable/card" android:padding="14dp">
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="设备电量与独立告警开关" android:textStyle="bold" android:textColor="#162F38"/>

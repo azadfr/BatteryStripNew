@@ -61,20 +61,33 @@ public final class SyncService extends Service {
     private WifiManager.WifiLock wifiLock;
 
     private MediaPlayer player;
-    private final java.util.ArrayDeque<String> audioQueue=new java.util.ArrayDeque<>();
+    private static final class AudioJob { final long id; final int band; final String path; AudioJob(long i,int b,String p){id=i;band=b;path=p;} }
+    private final java.util.ArrayDeque<AudioJob> audioQueue=new java.util.ArrayDeque<>();
+    private final Map<Long,Integer> pending=new HashMap<>();
+    private final Map<Long,Long> retryAfter=new HashMap<>();
+    private void finishAudio(AudioJob job,boolean ok) {
+        if(player!=null) {player.release();player=null;}
+        pending.remove(job.id);
+        if(ok) soundBands.put(job.id,job.band);
+        else retryAfter.put(job.id,android.os.SystemClock.elapsedRealtime()+10000);
+        DebugLog.add(this,"audio result id="+job.id+" band="+job.band+" success="+ok);
+        playNext();
+    }
     static final Map<Long,String> names=new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<Long,Integer> soundBands=new HashMap<>(), noticeBands=new HashMap<>();
     private void playNext() {
         if(player!=null || audioQueue.isEmpty()) return;
-        String path=audioQueue.remove();
+        AudioJob job=audioQueue.remove();
+        String path=job.path;
+        DebugLog.add(this,"audio prepare id="+job.id+" band="+job.band);
         try {
             player=new MediaPlayer();
             player.setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build());
             player.setDataSource(new java.io.File(android.net.Uri.parse(path).getPath()).getAbsolutePath());
-            player.setOnCompletionListener(m->{m.release();player=null;playNext();});
-            player.setOnErrorListener((m,a,b)->{android.util.Log.e("WirelessTray","Playback error "+a+":"+b);m.release();player=null;playNext();return true;});
-            player.setOnPreparedListener(MediaPlayer::start); player.prepareAsync();
-        } catch(Exception e) {android.util.Log.e("WirelessTray","Cannot play recording",e);if(player!=null)player.release();player=null;playNext();}
+            player.setOnCompletionListener(m->{if(player==m)finishAudio(job,true);});
+            player.setOnErrorListener((m,a,b)->{android.util.Log.e("WirelessTray","Playback error "+a+":"+b);if(player==m)finishAudio(job,false);return true;});
+            player.setOnPreparedListener(m->{if(player!=m)return;try {m.start();DebugLog.add(this,"audio started id="+job.id);}catch(RuntimeException e){DebugLog.add(this,"audio start error "+e.getClass().getSimpleName());finishAudio(job,false);}}); player.prepareAsync();
+        } catch(Exception e) {android.util.Log.e("WirelessTray","Cannot play recording",e);DebugLog.add(this,"audio exception "+e.getClass().getSimpleName());finishAudio(job,false);}
     }
 
     private Notification notification(String text) {
@@ -164,9 +177,10 @@ public final class SyncService extends Service {
         int oldSound=soundBands.getOrDefault(index,0),oldNotice=noticeBands.getOrDefault(index,0);
         String path=p.getString("recording","");
         if(!path.isEmpty() && !new java.io.File(android.net.Uri.parse(path).getPath()).isFile()) path="";
-        soundBands.put(index,soundEnabled&&!path.isEmpty()?band:0);
+        DebugLog.add(this,"check id="+index+" name="+deviceName(index)+" level="+level+" yellow="+yellow+" red="+red+" source=local globalSound="+p.getBoolean("sound",false)+" override="+p.contains("sound_"+index)+" effectiveSound="+soundEnabled+" notify="+notifyEnabled+" band="+band+" previous="+oldSound+" pending="+pending.containsKey(index)+" fileExists="+!path.isEmpty()+" mediaVolume="+getSystemService(android.media.AudioManager.class).getStreamVolume(android.media.AudioManager.STREAM_MUSIC));
+        if(!soundEnabled || band<oldSound) soundBands.put(index,soundEnabled?band:0);
         noticeBands.put(index,notifyEnabled&&notifications.areNotificationsEnabled()?band:0);
-        if(soundEnabled && band>oldSound && !path.isEmpty()) {audioQueue.add(path);playNext();}
+        if(soundEnabled && band>oldSound && !path.isEmpty() && !pending.containsKey(index) && android.os.SystemClock.elapsedRealtime()>=retryAfter.getOrDefault(index,0L)) {pending.put(index,band);audioQueue.add(new AudioJob(index,band,path));DebugLog.add(this,"audio queued id="+index);playNext();}
         if (notifyEnabled && band>oldNotice && notifications.areNotificationsEnabled()) {
             notifications.notify("device-"+index,200,new Notification.Builder(this,ALERT_CHANNEL)
                 .setSmallIcon(R.drawable.status).setContentTitle("电量阈值提醒")
