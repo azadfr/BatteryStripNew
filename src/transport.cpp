@@ -1,6 +1,4 @@
 #include "mobile.hpp"
-#include <codecvt>
-#include <locale>
 #ifdef _WIN32
 #include "win.hpp"
 #include <winsock2.h>
@@ -15,6 +13,28 @@
 #endif
 
 namespace wt {
+// Encode Unicode scalar values explicitly, including UTF-16 surrogate pairs on Windows.
+static bool utf8Name(const Str& input, std::string& output) {
+    output.clear();
+    for (size_t i=0;i<input.size();++i) {
+        auto cp=std::uint32_t(input[i]);
+        if (sizeof(wchar_t)==2 && cp>=0xd800 && cp<=0xdbff) {
+            if (++i==input.size()) return false;
+            auto low=std::uint32_t(input[i]);
+            if (low<0xdc00 || low>0xdfff) return false;
+            cp=0x10000+((cp-0xd800)<<10)+(low-0xdc00);
+        }
+        if (cp>0x10ffff || (cp>=0xd800 && cp<=0xdfff)) return false;
+        auto append=[&](std::uint32_t byte) {output.push_back(static_cast<char>(byte));};
+        if (cp<=0x7f) append(cp);
+        else if (cp<=0x7ff) {append(0xc0|(cp>>6));append(0x80|(cp&63));}
+        else if (cp<=0xffff) {append(0xe0|(cp>>12));append(0x80|((cp>>6)&63));append(0x80|(cp&63));}
+        else {append(0xf0|(cp>>18));append(0x80|((cp>>12)&63));append(0x80|((cp>>6)&63));append(0x80|(cp&63));}
+        if (output.size()>512) return false;
+    }
+    return true;
+}
+
 bool randomBytes(std::uint8_t* data,unsigned size) {
 #ifdef _WIN32
     return BCryptGenRandom(nullptr,data,size,BCRYPT_USE_SYSTEM_PREFERRED_RNG)==0;
@@ -173,21 +193,14 @@ void ReceiverSocket::broadcast(const Slots& slots,const Snapshot& snapshot,Milli
             sockaddr_in peer{}; peer.sin_family=AF_INET; peer.sin_port=htons(peerPort[recipient]); peer.sin_addr.s_addr=htonl(peerHost[recipient]);
             sendto(fd,reinterpret_cast<const char*>(wire.data()),int(wire.size()),0,reinterpret_cast<sockaddr*>(&peer),sizeof(peer));
             if (d) {
-                try {
-#ifdef _WIN32
-                    std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>> converter;
-#else
-                    std::wstring_convert<std::codecvt_utf8<wchar_t>> converter;
-#endif
-                    auto name=converter.to_bytes(d->name);
-                    if (name.size()>512) continue;
-                    std::vector<std::uint8_t> plain(8+name.size()), packet(33+plain.size());
-                    std::copy_n(body.begin(),8,plain.begin());
-                    std::copy(name.begin(),name.end(),plain.begin()+8);
-                    std::copy_n(wire.begin(),5,packet.begin()); packet[3]='N';
-                    if (randomBytes(packet.data()+5,12) && cryptBody(true,*slots[recipient].key,packet.data(),plain.data(),unsigned(plain.size())))
-                        sendto(fd,reinterpret_cast<const char*>(packet.data()),int(packet.size()),0,reinterpret_cast<sockaddr*>(&peer),sizeof(peer));
-                } catch (const std::range_error&) {}
+                std::string name;
+                if (!utf8Name(d->name,name)) continue;
+                std::vector<std::uint8_t> plain(8+name.size()), packet(33+plain.size());
+                std::copy_n(body.begin(),8,plain.begin());
+                std::copy(name.begin(),name.end(),plain.begin()+8);
+                std::copy_n(wire.begin(),5,packet.begin()); packet[3]='N';
+                if (randomBytes(packet.data()+5,12) && cryptBody(true,*slots[recipient].key,packet.data(),plain.data(),unsigned(plain.size())))
+                    sendto(fd,reinterpret_cast<const char*>(packet.data()),int(packet.size()),0,reinterpret_cast<sockaddr*>(&peer),sizeof(peer));
             }
         }
     }
