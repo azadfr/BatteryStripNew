@@ -42,14 +42,14 @@ public final class SyncService extends Service {
     static volatile boolean activityVisible;
     private long lastTick;
     private final Map<Long,String> lastCheck=new HashMap<>();
-    private final Runnable backgroundTest=()->{
+    private final Runnable backgroundTest=this::runBackgroundTest;
+    private void runBackgroundTest(){
         DebugLog.add(this,"TEST deadline reached activityVisible="+activityVisible+runtimeState());
         if(!running)return;
-        if(activityVisible){DebugLog.add(this,"TEST cancelled: activity visible");return;}
         soundBands.remove(SELF); retryAfter.remove(SELF);
         readBattery(registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED)));
         if(level>=0)updateDevice(SELF,level,charging);
-    };
+    }
     static volatile String status="未启动";
     static volatile boolean running;
     static volatile String devicesText="本机设备\n同步开始后显示";
