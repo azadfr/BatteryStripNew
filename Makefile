@@ -26,8 +26,8 @@ test: out/core-tests.exe
 	./out/core-tests.exe
 out/windows-smoke.exe: tests/windows_smoke.cpp src/main.cpp $(HEADERS) $(COMMON)
 	$(WINCXX) $(CXXFLAGS) $(LDFLAGS) -mconsole -o $@ $< $(COMMON) $(LIBS)
-out/crypto-tests.exe: tests/transport_tests.cpp out/transport.o out/audio.o $(HEADERS)
-	$(WINCXX) $(CXXFLAGS) $(LDFLAGS) -mconsole -o $@ $< out/transport.o out/audio.o -lbcrypt -lws2_32
+out/crypto-tests.exe: tests/transport_tests.cpp out/transport.o $(HEADERS)
+	$(WINCXX) $(CXXFLAGS) $(LDFLAGS) -mconsole -o $@ $< out/transport.o -lbcrypt -lws2_32
 windows-test: out/windows-smoke.exe out/crypto-tests.exe
 	./out/crypto-tests.exe
 	./out/windows-smoke.exe

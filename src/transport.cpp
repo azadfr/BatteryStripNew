@@ -13,18 +13,6 @@
 #endif
 
 namespace wt {
-namespace {
-// Stable 56-bit FNV-1a identifier. Windows device IDs are ASCII PnP/GUID strings;
-// hashing their low byte keeps the value identical in the C++ and Java clients.
-std::uint64_t stableDeviceKey(const Str& id) {
-    std::uint64_t hash=14695981039346656037ull;
-    for (wchar_t c:id) {
-        hash^=std::uint8_t(c&0xff); hash*=1099511628211ull;
-        if (std::uint32_t(c)>0xff) {hash^=std::uint8_t((std::uint32_t(c)>>8)&0xff);hash*=1099511628211ull;}
-    }
-    return hash&0x00ffffffffffffffull;
-}
-}
 bool randomBytes(std::uint8_t* data,unsigned size) {
 #ifdef _WIN32
     return BCryptGenRandom(nullptr,data,size,BCRYPT_USE_SYSTEM_PREFERRED_RNG)==0;
@@ -74,21 +62,6 @@ bool cryptPacket(bool encrypt,Secret key,Packet& packet,Payload& plain) {
 #endif
 }
 
-bool makeControlPacket(Secret key,std::uint8_t slot,unsigned intervalSeconds,bool force,Packet& wire) {
-    if (slot<1 || slot>5 || intervalSeconds<1 || intervalSeconds>86400) return false;
-    wire.fill(0);
-    wire[0]='W'; wire[1]='T'; wire[2]='1'; wire[3]='C'; wire[4]=slot;
-    if (!randomBytes(wire.data()+5,12)) return false;
-    Payload body{};
-    body[0]=1; // control message version
-    body[1]=force?1:0;
-    body[2]=std::uint8_t(intervalSeconds>>24);
-    body[3]=std::uint8_t(intervalSeconds>>16);
-    body[4]=std::uint8_t(intervalSeconds>>8);
-    body[5]=std::uint8_t(intervalSeconds);
-    return cryptPacket(true,key,wire,body);
-}
-
 bool processPacket(Slots& slots,Packet& wire,Millis now,Millis ticks) {
     if (wire[0]!='W' || wire[1]!='T' || wire[2]!='1' || wire[3]!='R' ||
         wire[4]<1 || wire[4]>slots.size()) return false;
@@ -113,8 +86,6 @@ void ReceiverSocket::closeSocket() {
 #endif
     fd=-1;
     peerValid.fill(false);
-    peerCounts.fill(0);
-    for (auto& keys:peerDeviceKeys) keys.fill(0);
 }
 static bool allowedHost(std::uint32_t host) {
 #if defined(WT_LOOPBACK_TEST) && !defined(_WIN32)
@@ -171,47 +142,33 @@ bool ReceiverSocket::drain(Slots& slots,Millis ticks) {
     return changed;
 }
 
-void ReceiverSocket::broadcast(const Slots& slots,const Snapshot& snapshot,
-                               unsigned intervalSeconds,bool forceRefresh) {
+void ReceiverSocket::broadcast(const Slots& slots,const Snapshot& snapshot,Millis now,int seconds,unsigned refresh) {
     if (!ready()) return;
-    // Send interval/refresh control first. Android keeps the authenticated UDP
-    // socket open, so the computer can request an immediate reading at any time.
+    (void)now;
+    // One encrypted status frame per visible device. The recipient slot in the
+    // header selects the paired key. The index is stable within this update and
+    // lets Android show all computer-side devices without exposing addresses.
     for (size_t recipient=0;recipient<slots.size();++recipient) {
         if (!peerValid[recipient] || !slots[recipient].key) continue;
-        Packet control{};
-        if (makeControlPacket(*slots[recipient].key,std::uint8_t(recipient+1),intervalSeconds,forceRefresh,control)) {
-            sockaddr_in peer{}; peer.sin_family=AF_INET; peer.sin_port=htons(peerPort[recipient]); peer.sin_addr.s_addr=htonl(peerHost[recipient]);
-            sendto(fd,reinterpret_cast<const char*>(control.data()),int(control.size()),0,reinterpret_cast<sockaddr*>(&peer),sizeof(peer));
-        }
-    }
-    // Status index refers to the sorted desktop list. Explicit offline/hidden
-    // markers clear stale rows when a device disappears or is the phone itself.
-    for (size_t recipient=0;recipient<slots.size();++recipient) {
-        if (!peerValid[recipient] || !slots[recipient].key) continue;
-        sockaddr_in peer{}; peer.sin_family=AF_INET; peer.sin_port=htons(peerPort[recipient]); peer.sin_addr.s_addr=htonl(peerHost[recipient]);
-        auto sendStatus=[&](size_t index,const Device* device,bool hidden,std::uint64_t key) {
-            Packet wire{}; wire[0]='W'; wire[1]='T'; wire[2]='1'; wire[3]='S'; wire[4]=std::uint8_t(recipient+1);
-            if (!randomBytes(wire.data()+5,12)) return;
+        for (size_t index=0;index<=snapshot.devices.size() && index<65;++index) {
+            bool control=index==snapshot.devices.size() || index==64;
+            const Device* d=control?nullptr:&snapshot.devices[index];
+            Packet wire{}; wire[0]='W'; wire[1]='T'; wire[2]='1'; wire[3]=control?'C':'D'; wire[4]=std::uint8_t(recipient+1);
+            if (!randomBytes(wire.data()+5,12)) continue;
             Payload body{};
-            body[0]=std::uint8_t(index);
-            for (int n=7;n>=1;--n) body[n]=std::uint8_t((key>>(8*(7-n)))&255);
-            body[8]=device && validLevel(device->level)?std::uint8_t(device->level):std::uint8_t(0xff);
-            body[9]=hidden?2:(device && device->detail.find(L"充电中")!=Str::npos?1:0);
-            if (!cryptPacket(true,*slots[recipient].key,wire,body)) return;
+            if (control) {
+                for (int n=0;n<4;++n) {body[n]=std::uint8_t(unsigned(seconds)>>(24-8*n));body[n+4]=std::uint8_t(refresh>>(24-8*n));}
+            } else {
+                std::uint64_t hash=14695981039346656037ULL;
+                for (auto c:d->id) {hash^=std::uint32_t(c);hash*=1099511628211ULL;}
+                for (int n=0;n<8;++n) body[n]=std::uint8_t(hash>>(56-8*n));
+                body[8]=validLevel(d->level)?std::uint8_t(d->level):255;
+                body[9]=d->detail.find(L"充电中")!=Str::npos?1:0;
+            }
+            if (!cryptPacket(true,*slots[recipient].key,wire,body)) continue;
+            sockaddr_in peer{}; peer.sin_family=AF_INET; peer.sin_port=htons(peerPort[recipient]); peer.sin_addr.s_addr=htonl(peerHost[recipient]);
             sendto(fd,reinterpret_cast<const char*>(wire.data()),int(wire.size()),0,reinterpret_cast<sockaddr*>(&peer),sizeof(peer));
-        };
-        size_t count=std::min<size_t>(snapshot.devices.size(),64);
-        for (size_t index=0;index<count;++index) {
-            const auto& d=snapshot.devices[index];
-            const auto key=stableDeviceKey(d.id);
-            peerDeviceKeys[recipient][index]=key;
-            // The receiving phone already displays its own battery locally.
-            if (d.id==L"MOBILE-"+std::to_wstring(recipient+1)) sendStatus(index,nullptr,true,key);
-            else sendStatus(index,&d,false,key);
         }
-        for (size_t index=count;index<peerCounts[recipient];++index)
-            sendStatus(index,nullptr,false,peerDeviceKeys[recipient][index]);
-        peerCounts[recipient]=count;
     }
 }
 } // namespace wt

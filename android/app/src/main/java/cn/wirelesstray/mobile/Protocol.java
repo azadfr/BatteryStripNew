@@ -17,17 +17,8 @@ import javax.crypto.spec.SecretKeySpec;
 final class Protocol {
     static final int PORT = 47821, SIZE = 43;
     static final class Status {
-        final int index, level; final long deviceKey; final boolean charging, visible;
-        Status(int index, long deviceKey, int level, boolean charging, boolean visible) {
-            this.index=index; this.deviceKey=deviceKey; this.level=level;
-            this.charging=charging; this.visible=visible;
-        }
-    }
-    static final class Control {
-        final int intervalSeconds; final boolean forceRefresh;
-        Control(int intervalSeconds, boolean forceRefresh) {
-            this.intervalSeconds=intervalSeconds; this.forceRefresh=forceRefresh;
-        }
+        final long index; final int level, seconds, refresh; final boolean charging;
+        Status(long index,int level,boolean charging,int seconds,int refresh) {this.index=index;this.level=level;this.charging=charging;this.seconds=seconds;this.refresh=refresh;}
     }
     static final String[] NAMES = {"红米 K80 Pro", "小新 Pad Pro 2022", "魅族 20 classic",
                                    "MEIZU 18 Pro", "小新 Pad 2024"};
@@ -91,28 +82,23 @@ final class Protocol {
         socket.receive(packet);
         return confirmed(Arrays.copyOf(answer,packet.getLength()),body);
     }
-    private byte[] decrypt(byte[] wire, char direction) throws GeneralSecurityException {
-        if (wire==null || wire.length!=SIZE || wire[0]!='W' || wire[1]!='T' || wire[2]!='1' ||
-            wire[3]!=(byte)direction || wire[4]!=slot) return null;
-        return cipher(Cipher.DECRYPT_MODE,wire).doFinal(Arrays.copyOfRange(wire,17,SIZE));
-    }
     Status status(byte[] wire) throws GeneralSecurityException {
-        byte[] body=decrypt(wire,'S');
-        int battery=body==null || body.length!=10?0x100:body[8]&0xff;
-        if (body==null || body.length!=10 || (body[0]&0xff)>63 ||
-            (battery>100 && battery!=0xff) || (body[9]&0xfc)!=0) return null;
-        long deviceKey=0;
-        for (int i=1;i<=7;i++) deviceKey=(deviceKey<<8)|(body[i]&0xffL);
-        if (deviceKey==0) return null;
-        return new Status(body[0]&0xff,deviceKey,battery==0xff?-1:battery,
-                          (body[9]&1)!=0,(body[9]&2)==0);
+        if (wire.length != SIZE || wire[0]!='W' || wire[1]!='T' || wire[2]!='1' ||
+            (wire[3]!='D' && wire[3]!='C') || wire[4]!=slot) return null;
+        byte[] body = cipher(Cipher.DECRYPT_MODE,wire).doFinal(Arrays.copyOfRange(wire,17,SIZE));
+        if(body.length!=10) return null;
+        ByteBuffer b=ByteBuffer.wrap(body);
+        if(wire[3]=='C') return new Status(0,-1,false,b.getInt(),b.getInt());
+        long id=b.getLong(); int level=b.get()&255;
+        return new Status(id,level<=100?level:-1,(b.get()&1)!=0,0,0);
     }
-    Control control(byte[] wire) throws GeneralSecurityException {
-        byte[] body=decrypt(wire,'C');
-        if (body==null || body.length!=10 || body[0]!=1 || (body[1]&0xfe)!=0) return null;
-        long seconds=((body[2]&0xffL)<<24)|((body[3]&0xffL)<<16)|((body[4]&0xffL)<<8)|(body[5]&0xffL);
-        if (seconds<1 || seconds>86400 || body[6]!=0 || body[7]!=0 || body[8]!=0 || body[9]!=0) return null;
-        return new Control((int)seconds,(body[1]&1)!=0);
+    Status receiveStatus(DatagramSocket socket) throws IOException, GeneralSecurityException {
+        socket.setSoTimeout(350);
+        byte[] answer=new byte[SIZE];
+        DatagramPacket packet=new DatagramPacket(answer,answer.length);
+        socket.receive(packet);
+        if (packet.getLength()!=SIZE) return null;
+        return status(Arrays.copyOf(answer,SIZE));
     }
 
     boolean confirmed(byte[] wire, byte[] body) throws GeneralSecurityException {

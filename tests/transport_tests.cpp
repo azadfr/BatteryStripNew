@@ -31,16 +31,7 @@ int main() {
     assert(!processPacket(slots,copy,stamp,2));
     Payload decoded{};
     assert(cryptPacket(false,key,copy,decoded) && decoded==p);
-    Packet control{};
-    assert(makeControlPacket(key,3,75,true,control));
-    assert(control[0]=='W' && control[1]=='T' && control[2]=='1' && control[3]=='C' && control[4]==3);
-    Payload command{};
-    assert(cryptPacket(false,key,control,command));
-    assert(command[0]==1 && command[1]==1 && command[2]==0 && command[3]==0 &&
-           command[4]==0 && command[5]==75 && command[6]==0 && command[9]==0);
-    assert(!makeControlPacket(key,3,0,true,control));
-    assert(!makeControlPacket(key,6,75,true,control));
-    std::puts("PASS  authenticated reports, refresh controls, invalid keys, replay and corruption");
+    std::puts("PASS  authenticated packets, invalid keys, replay and corruption");
     std::fflush(stdout);
 #ifdef WT_LOOPBACK_TEST
     for (auto& s:slots) {s=Slot{};s.key=key;}
@@ -48,10 +39,8 @@ int main() {
     assert(listener.openAt(0x7f000001));
     std::puts("READY");
     std::fflush(stdout);
-    Snapshot snapshot;
-    snapshot.devices.push_back({L"TEST-DEVICE",L"Test device",L"2.4 GHz",Kind::mouse,55});
     for (int n=0;n<1500 && !slots.back().stamp;++n) {
-        if (listener.drain(slots,100)) listener.broadcast(slots,snapshot,75,true);
+        listener.drain(slots,100);
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     for (size_t i=0;i<slots.size();++i) {
