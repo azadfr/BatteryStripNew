@@ -9,6 +9,9 @@
             android:layout_marginTop="6dp" android:textColor="#162F38" android:textStyle="bold"/>
         <TextView style="@style/Label" android:id="@+id/status" android:background="@drawable/card"
             android:textColor="#00584F" android:padding="18dp" android:text="未启动" android:accessibilityLiveRegion="polite"/>
+        <TextView style="@style/Label" android:id="@+id/batteryList" android:background="@drawable/card"
+            android:padding="16dp" android:textColor="#162F38"
+            android:text="本机设备：等待读取&#10;电脑端设备：等待接收" android:accessibilityLiveRegion="polite"/>
         <TextView style="@style/Label" android:text="在电脑端打开「设置 → 移动设备」，启用接收并为本机生成配对码。"/>
         <TextView style="@style/Label" android:labelFor="@id/host" android:text="电脑 IPv4 地址"/>
         <EditText style="@style/Field" android:id="@+id/host" android:hint="例如 192.168.1.20"
@@ -29,8 +32,8 @@
         <EditText style="@style/Field" android:id="@+id/yellow" android:inputType="number" android:maxLength="3" android:digits="0123456789"/>
         <TextView style="@style/Label" android:labelFor="@id/red" android:text="红色阈值（低于此值）"/>
         <EditText style="@style/Field" android:id="@+id/red" android:inputType="number" android:maxLength="3" android:digits="0123456789"/>
-        <CheckBox android:id="@+id/sound" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="启用电量告警录音"/>
-        <CheckBox android:id="@+id/notify" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="启用电量阈值通知"/>
+        <CheckBox android:id="@+id/sound" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="启用电量告警录音（默认应用于所有设备）"/>
+        <CheckBox android:id="@+id/notify" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="启用电量阈值通知（默认应用于所有设备）"/>
         <Button android:id="@+id/record" android:layout_width="match_parent" android:layout_height="52dp"
             android:text="录制 / 更新告警录音" style="?android:attr/borderlessButtonStyle" android:textColor="#006E62"/>
         <LinearLayout style="@style/Label" android:id="@+id/deviceSettings" android:orientation="vertical"
@@ -38,6 +41,6 @@
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="设备电量与独立告警开关" android:textStyle="bold" android:textColor="#162F38"/>
         </LinearLayout>
         <TextView style="@style/Label" android:textSize="13sp"
-            android:text="仅通过 Wi-Fi 向指定电脑发送本机电量、充电状态和时间。电脑端设备状态会回传到本页。前台服务和 Wi-Fi 锁用于降低锁屏后离线概率。"/>
+            android:text="本页显示本机及电脑端设备电量。电脑端读取间隔会同步到本机；电脑端可主动请求刷新。锁屏期间使用前台服务、CPU 唤醒锁和 Wi-Fi 锁维持局域网接收。请在系统电池设置中允许本应用后台运行。"/>
     </LinearLayout>
 </ScrollView>

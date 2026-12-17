@@ -1,4 +1,4 @@
-# WirelessTray 1.2.0 构建与验证
+# WirelessTray 1.3.0 构建与验证
 
 ## 通信选择
 
@@ -33,7 +33,7 @@ make -j2 CROSS= all test windows-test
 
 ### Android 8.0 及以上
 
-1. 准备 JDK 17、Gradle 8.9、Android SDK Platform 35 和 Build Tools 35.0.0。设置 JAVA_HOME、ANDROID_HOME，并将 Java、Gradle 的 bin 目录加入 PATH。使用 Android Gradle Plugin 8.7.3，项目没有捆绑 Gradle Wrapper。首次构建需要访问 Google Maven、Gradle 插件仓库等依赖源。
+1. 准备 JDK 17、Gradle 8.9、Android SDK Platform 35 和 Build Tools 34.0.0（AGP 8.7.3 默认版本）。设置 JAVA_HOME、ANDROID_HOME，并将 Java、Gradle 的 bin 目录加入 PATH。使用 Android Gradle Plugin 8.7.3，项目没有捆绑 Gradle Wrapper。首次构建需要访问 Google Maven、Gradle 插件仓库等依赖源。
 2. 执行 gradle -p android :app:assembleDebug，或在 Windows 命令提示符执行 build.cmd android。两端开发环境均就绪时可以直接执行 build.cmd。
 3. 输出为 android/app/build/outputs/apk/debug/app-debug.apk。用于本机测试的调试签名 APK 可安装到全部五台设备。使用不同签名重新构建后，旧 APK 可能无法直接覆盖安装。正式发布时应使用自己的发布签名并保管好密钥。
 4. .github/workflows/windows.yml 提供两端独立的 CI 任务。启用时需将 source 的内容作为仓库根目录。未代为上传仓库或触发构建。
@@ -42,9 +42,9 @@ make -j2 CROSS= all test windows-test
 
 - src/main.cpp 将硬件原始快照与移动数据合并，再按设备标识加载名称、排序和区分重名。设置窗口使用稳定列表，保存后立刻重新生成显示快照。src/config.cpp 沿用旧版 Receivers 注册表子项以兼容原 USB 标识。蓝牙设备的键使用 BT- 前缀，移动设备使用 MOBILE-1 至 MOBILE-5。名称不会改变设备分类和硬件探测。
 - src/bluetooth.cpp 与 src/hid.cpp 采集原始读数。src/panel.cpp 负责悬停窗口和图标。src/mobile.cpp 负责绑定选择、配对、注册表存取和 DPAPI。src/mobile.hpp 包含五个机型定义、有效期和数值校验。src/transport.cpp 为非阻塞 UDP 与加密收发，Windows 使用 CNG，Linux 互通测试使用 OpenSSL。
-- android/app/src/main 包含设置界面、同步前台服务及 Java 报文实现。应用仅从可见界面启动同步，使用 connectedDevice 服务类型，选择 Wi-Fi 网络绑定 UDP 套接字。系统可能暂停或终止服务。手机端不使用持续唤醒锁。目标 API 35，提升目标版本时请重新核对局域网权限要求。
+- android/app/src/main 包含设置界面、同步前台服务及 Java 报文实现。应用仅从可见界面启动同步，使用 connectedDevice 服务类型，选择 Wi-Fi 网络绑定 UDP 套接字。同步运行期间持有部分唤醒锁和 Wi-Fi 锁，以降低锁屏后 CPU/Wi-Fi 休眠造成的断连；这会增加耗电，厂商强制后台限制仍可能终止服务。目标 API 35，提升目标版本时请重新核对前台服务与局域网权限要求。
 - 接收默认关闭。启用时仅绑定所选私网 IPv4 的 UDP 47821。托盘线程每 500 毫秒处理最多 24 个数据包，地址绑定失败后间隔约 15 秒重试。退出时关闭套接字。接收状态独立于外设读取周期。
-- 每个数据包 43 字节。前 5 字节为 ASCII 的 WT1R 或 WT1A 和一字节设备编号 1–5，作为 AES-GCM 的附加认证数据。其后依次为随机 12 字节 nonce、10 字节密文、16 字节认证标签。明文为大端 Unix 毫秒时间戳 8 字节、电量 0–100 和充电标记 0/1。回执使用新的 nonce 和同一明文。配对码中的首位指定机型，其余 32 个十六进制字符表示 128 位随机密钥。
+- 每个数据包 43 字节。前 5 字节为 ASCII 的 WT1R、WT1A、WT1S 或 WT1C 和一字节设备编号 1–5，作为 AES-GCM 的附加认证数据。其后依次为随机 12 字节 nonce、10 字节密文、16 字节认证标签。WT1R 是 Android 电量上报，明文为大端 Unix 毫秒时间戳 8 字节、电量 0–100 和充电标记 0/1；WT1A 使用新 nonce 回执相同明文。WT1C 由电脑发送，明文依次为控制版本 1、刷新标志、读取间隔秒数（4 字节大端）和 4 个保留零字节。WT1S 由电脑发送设备状态，明文依次为设备列表索引、7 字节设备标识哈希、电量 0–100 或 `0xff` 离线标记，以及状态位（bit 0 充电、bit 1 对本机隐藏）。设备标识哈希用于将移动端的逐设备设置绑定到稳定设备 ID，避免列表排序变化时设置串设备。配对码首位指定机型，其余 32 个十六进制字符表示 128 位随机密钥。
 - 仅接受时间误差不超过 120 秒、当前接收会话内时间戳严格递增的数据。时间戳不跨重启持久化。配对码只应提供给对应设备。重新配对即撤销原密钥，设备显示名按机型编号保留。
 
 ## 验证范围
@@ -52,9 +52,9 @@ make -j2 CROSS= all test windows-test
 | 项目 | 本次结果 |
 | --- | --- |
 | Linux 原生核心测试 | 通过 1,702,684 项断言，含蓝牙、HID、别名、同名、五个机型、过期读数、最低电量和原有报文测试 |
-| Java 与 C++ 互通 | 通过。JDK 运行安卓端 Protocol 报文代码，通过本地 UDP 回环向 C++ 发送五组数据并验证加密回执，同时验证非法密钥、篡改和重复报文。测试使用模拟电量，未加载 Android 系统服务 |
+| Java 与 C++ 互通 | 通过。JDK 运行 Android Protocol 报文代码，通过本地 UDP 回环验证五组 WT1R 上报、WT1A 加密回执、WT1C 读取间隔/立即刷新控制，以及 WT1S 设备状态和稳定设备标识哈希。测试使用模拟电量，未加载 Android 系统服务 |
 | 内存与未定义行为 | 核心和通信测试的 ASan / UBSan 通过。运行环境不支持 LeakSanitizer，已关闭泄漏检查 |
-| 资源与语法 | 检查 Android XML、布局 ID 和 Java 语法。未进行 Android SDK 编译与安装 |
+| 资源与语法 | 检查 Android XML、布局 ID 和 Java 语法。未进行 Android SDK 编译与安装；Windows 控制台及录音设备未进行真机验证 |
 | 平台验证 | 本环境无 MinGW-w64、Windows 桌面或 Android SDK。未生成 EXE、APK，未运行 Windows CNG、托盘、实际蓝牙或五台移动设备。各系统锁屏后台可靠性及 VXE V3 PRO NK 实机表现待测 |
 
 在 Linux 安装 g++、OpenSSL 开发包、JDK 17 以上及 Python 3 后运行以下命令。

@@ -32,7 +32,7 @@ unsigned __stdcall poll(void* arg) {
         PostMessageW(worker.owner,readingMessage,0,0);
         PollContext c(loadOptions(),worker.stop);
         auto& s=c.snapshot;
-        s.diagnostics=L"WirelessTray 1.2.0   接口诊断\r\n";
+        s.diagnostics=L"WirelessTray 1.3.0   接口诊断\r\n";
         readBluetooth(c);
         if (!c.stopping()) readReceivers(c);
         if (c.stopping()) break;
@@ -91,7 +91,8 @@ INT_PTR CALLBACK settingsDialog(HWND h,UINT m,WPARAM w,LPARAM) {
         if (LOWORD(w)==BTN_RECORD_YELLOW || LOWORD(w)==BTN_RECORD_RED) {
             bool yellow=LOWORD(w)==BTN_RECORD_YELLOW; Str path=recordingPath(yellow);
             if (recordWav(h,path) && saveRecording(yellow,path)) { SetDlgItemTextW(h,LOWORD(w),L"重新录音"); MessageBoxW(h,L"录音已保存，点击保存后生效。",title,MB_OK|MB_ICONINFORMATION); }
-            else error(h,L"无法录音，请检查麦克风权限或音频设备。"); return TRUE;
+            else error(h,L"无法录音，请检查麦克风权限或音频设备。");
+            return TRUE;
         }
         if (LOWORD(w)==BTN_NAMES || LOWORD(w)==BTN_COPY || LOWORD(w)==BTN_MOBILE) {
             SendMessageW(GetParent(h),settingsAction,LOWORD(w),reinterpret_cast<LPARAM>(h));
@@ -131,9 +132,16 @@ INT_PTR CALLBACK namesDialog(HWND h,UINT m,WPARAM w,LPARAM l) {
     if (i>=list->size()) return FALSE;
     const auto& item=list->at(i);
     if (m==WM_INITDIALOG || (LOWORD(w)==CB_DEVICE && HIWORD(w)==CBN_SELCHANGE)) {
-        SetDlgItemTextW(h,ED_ALIAS,aliasOf(item.id).c_str()); CheckDlgButton(h,CHECK_DEVICE_SOUND,deviceSound(item.id)?BST_CHECKED:BST_UNCHECKED); return TRUE;
+        SetDlgItemTextW(h,ED_ALIAS,aliasOf(item.id).c_str());
+        CheckDlgButton(h,CHECK_DEVICE_YELLOW_SOUND,deviceSound(item.id,true)?BST_CHECKED:BST_UNCHECKED);
+        CheckDlgButton(h,CHECK_DEVICE_RED_SOUND,deviceSound(item.id,false)?BST_CHECKED:BST_UNCHECKED);
+        return TRUE;
     }
-    if (LOWORD(w)==CHECK_DEVICE_SOUND) { storeDeviceSound(item.id,IsDlgButtonChecked(h,CHECK_DEVICE_SOUND)==BST_CHECKED); return TRUE; }
+    if (LOWORD(w)==CHECK_DEVICE_YELLOW_SOUND || LOWORD(w)==CHECK_DEVICE_RED_SOUND) {
+        bool yellow=LOWORD(w)==CHECK_DEVICE_YELLOW_SOUND;
+        storeDeviceSound(item.id,yellow,IsDlgButtonChecked(h,LOWORD(w))==BST_CHECKED);
+        return TRUE;
+    }
     if (LOWORD(w)==BTN_CLEAR) {SetDlgItemTextW(h,ED_ALIAS,L"");return TRUE;}
     if (LOWORD(w)==IDOK) {
         wchar_t text[64]={};GetDlgItemTextW(h,ED_ALIAS,text,64);
@@ -169,6 +177,7 @@ struct App {
     Worker worker{};
     HICON icon=nullptr;
     bool added=false,version4=false,dialog=false;
+    bool requestMobileRefresh=true;
     std::map<Str,int> alertLevels;
     Color previous=Color::normal;
     bool previousLight=false;
@@ -200,21 +209,27 @@ struct App {
         }
     }
     void checkAlerts() {
-        for (const auto& d:hardware.devices) {
+        for (const auto& d:snapshot.devices) {
             if (!validLevel(d.level)) continue;
-            int previous=alertLevels[d.id];
-            if (deviceSound(d.id) && opt.yellowSound && d.level<opt.yellow && (previous==0 || previous>=opt.yellow)) playRecording(opt.yellowRecording);
-            if (deviceSound(d.id) && opt.redSound && d.level<opt.red && (previous==0 || previous>=opt.red)) playRecording(opt.redRecording);
+            auto found=alertLevels.find(d.id);
+            int previous=found==alertLevels.end()?101:found->second;
+            bool redCross=opt.red>0 && previous>=opt.red && d.level<opt.red;
+            bool yellowCross=previous>=opt.yellow && d.level<opt.yellow;
+            // A direct drop into red triggers the red recording only; it does
+            // not play both recordings in succession.
+            if (redCross && opt.redSound && deviceSound(d.id,false)) playRecording(opt.redRecording);
+            else if (yellowCross && opt.yellowSound && deviceSound(d.id,true)) playRecording(opt.yellowRecording);
             alertLevels[d.id]=d.level;
         }
     }
-    void rebuild() {
+    void rebuild(bool forceMobileRefresh=false) {
         auto now=GetTickCount64();
         snapshot=hardware;
         mobile.addTo(snapshot,now);
-        mobile.socket.broadcast(mobile.slots,snapshot,now);
         snapshot.applyNames(aliasOf);
         snapshot.finish();
+        mobile.socket.broadcast(mobile.slots,snapshot,unsigned(std::clamp(opt.seconds,1,86400)),forceMobileRefresh);
+        checkAlerts();
         snapshot.diagnostics+=L"\r\n当前列表（未包含硬件路径、序列号、蓝牙地址或配对码）\r\n";
         for (const auto& d:snapshot.devices)
             snapshot.diagnostics+=d.name+L"    "+percent(d.level)+L"    "+d.detail+L"\r\n";
@@ -263,11 +278,11 @@ struct App {
         if (dialog) return;
         if (id==menuExit) { DestroyWindow(hwnd);return; }
         if (id==menuList) { panel.show(true);return; }
-        if (id==menuRefresh) { SetEvent(refresh.h);return; }
+        if (id==menuRefresh) { requestMobileRefresh=true; SetEvent(refresh.h);return; }
         panel.hide(); dialog=true;SetForegroundWindow(hwnd);
         if (id==menuSettings) {
             INT_PTR status=DialogBoxParamW(instance,MAKEINTRESOURCEW(DLG_SETTINGS),hwnd,settingsDialog,0);
-            if (status==IDOK) {opt=loadOptions();updateIcon();SetEvent(refresh.h);}
+            if (status==IDOK) {opt=loadOptions();updateIcon();requestMobileRefresh=true;SetEvent(refresh.h);}
             if (status==-1) error(hwnd,L"无法打开设置。");
         }
         dialog=false;ignoreHover=GetTickCount64()+450;
@@ -282,7 +297,7 @@ struct App {
                 if (!panel.shown() && GetTickCount64()>ignoreHover) panel.show(false);
             } else if (evt==NIN_SELECT || evt==NIN_KEYSELECT || evt==WM_LBUTTONUP) {
                 panel.show(true);
-            } else if (evt==WM_LBUTTONDBLCLK) SetEvent(refresh.h);
+            } else if (evt==WM_LBUTTONDBLCLK) { requestMobileRefresh=true; SetEvent(refresh.h); }
             else if (evt==WM_CONTEXTMENU || (!version4 && evt==WM_RBUTTONUP)) {
                 POINT pt{};GetCursorPos(&pt);
                 if (version4 && GET_X_LPARAM(w)!=-1) pt={GET_X_LPARAM(w),GET_Y_LPARAM(w)};
@@ -301,12 +316,13 @@ struct App {
         case dataMessage:{
             std::unique_ptr<Snapshot> incoming(reinterpret_cast<Snapshot*>(l));
             hardware=std::move(*incoming);
-            checkAlerts();
             SYSTEMTIME now{};GetLocalTime(&now);
             wchar_t time[20];swprintf(time,20,L"%02d:%02d:%02d",now.wHour,now.wMinute,now.wSecond);
             panel.updated=time;panel.initial=panel.busy=false;
             mobile.tick(GetTickCount64());
-            rebuild();
+            bool forceMobile=requestMobileRefresh;
+            requestMobileRefresh=false;
+            rebuild(forceMobile);
             return 0;
         }
         case WM_SETTINGCHANGE:case WM_THEMECHANGED:case WM_DISPLAYCHANGE:
@@ -315,12 +331,15 @@ struct App {
         case WM_POWERBROADCAST:
             if (w==PBT_APMRESUMEAUTOMATIC || w==PBT_APMRESUMESUSPEND) {
                 if (mobile.host) {mobile.tick(GetTickCount64());rebuild();}
+                requestMobileRefresh=true;
                 SetTimer(hwnd,deviceTimer,1300,nullptr);
             }
             return TRUE;
         case WM_DEVICECHANGE:
-            if (w==DBT_DEVNODES_CHANGED || w==DBT_DEVICEARRIVAL || w==DBT_DEVICEREMOVECOMPLETE)
+            if (w==DBT_DEVNODES_CHANGED || w==DBT_DEVICEARRIVAL || w==DBT_DEVICEREMOVECOMPLETE) {
+                requestMobileRefresh=true;
                 SetTimer(hwnd,deviceTimer,900,nullptr);
+            }
             return TRUE;
         case WM_TIMER:
             if (w==mobileTimer && mobile.host) {
@@ -362,6 +381,7 @@ struct App {
         panel.busy=true;
         mobile.load();
         if (mobile.host) SetTimer(hwnd,mobileTimer,500,nullptr);
+        requestMobileRefresh=true;
         updateIcon();
         worker={hwnd,stop.h,refresh.h};
         Handle thread(reinterpret_cast<HANDLE>(_beginthreadex(nullptr,0,poll,&worker,0,nullptr)));

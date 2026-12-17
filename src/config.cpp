@@ -59,8 +59,24 @@ bool lightTheme(bool taskbar) {
 }
 Str aliasOf(const Str& id) { return readText(aliases,id.c_str()); }
 bool storeAlias(const Str& id,const Str& name) { return !id.empty() && writeText(aliases,id.c_str(),name); }
-bool deviceSound(const Str& id) { if(id.empty()) return true; DWORD value=1,size=sizeof(value); Str safe=id; for(auto& c:safe) if(c==L'\\') c=L'_'; if(RegGetValueW(HKEY_CURRENT_USER,key,(L"Alert-"+safe).c_str(),RRF_RT_REG_DWORD,nullptr,&value,&size)!=ERROR_SUCCESS) return true; return value!=0; }
-bool storeDeviceSound(const Str& id,bool enabled) { if(id.empty()) return false; Str safe=id; for(auto& c:safe) if(c==L'\\') c=L'_'; DWORD value=enabled?1:0; return RegSetKeyValueW(HKEY_CURRENT_USER,key,(L"Alert-"+safe).c_str(),REG_DWORD,&value,sizeof(value))==ERROR_SUCCESS; }
+bool deviceSound(const Str& id,bool yellow) {
+    if(id.empty()) return true;
+    Str safe=id; for(auto& c:safe) if(c==L'\\') c=L'_';
+    DWORD value=1,size=sizeof(value);
+    const wchar_t* prefix=yellow?L"AlertYellow-":L"AlertRed-";
+    if(RegGetValueW(HKEY_CURRENT_USER,key,(Str(prefix)+safe).c_str(),RRF_RT_REG_DWORD,nullptr,&value,&size)==ERROR_SUCCESS)
+        return value!=0;
+    // Read the older single switch until a threshold-specific preference is saved.
+    if(RegGetValueW(HKEY_CURRENT_USER,key,(L"Alert-"+safe).c_str(),RRF_RT_REG_DWORD,nullptr,&value,&size)==ERROR_SUCCESS)
+        return value!=0;
+    return true;
+}
+bool storeDeviceSound(const Str& id,bool yellow,bool enabled) {
+    if(id.empty()) return false;
+    Str safe=id; for(auto& c:safe) if(c==L'\\') c=L'_';
+    DWORD value=enabled?1:0;
+    return RegSetKeyValueW(HKEY_CURRENT_USER,key,(Str(yellow?L"AlertYellow-":L"AlertRed-")+safe).c_str(),REG_DWORD,&value,sizeof(value))==ERROR_SUCCESS;
+}
 
 bool saveRecording(bool yellow,const Str& path) { return writeText(key,yellow?L"YellowRecording":L"RedRecording",path); }
 }

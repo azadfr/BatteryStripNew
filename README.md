@@ -1,4 +1,4 @@
-# WirelessTray 1.2.0 无线设备电量
+# WirelessTray 1.3.0 无线设备电量
 
 一个 Windows 10 1809 及以上版本或 Windows 11 的 x64 托盘程序。参考 [marsuyone/mchose-battery-tray](https://github.com/marsuyone/mchose-battery-tray) 的单图标、主题配色和交互思路，使用 C++17 与 Win32 重新实现。包含独立绘制的图标。
 

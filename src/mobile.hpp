@@ -53,11 +53,14 @@ struct Slot {
 using Slots=std::array<Slot,profiles.size()>;
 bool randomBytes(std::uint8_t* data,unsigned size);
 bool cryptPacket(bool encrypt,Secret key,Packet& packet,Payload& plain);
+bool makeControlPacket(Secret key,std::uint8_t slot,unsigned intervalSeconds,bool force,Packet& wire);
 bool processPacket(Slots& slots,Packet& wire,Millis now,Millis ticks);
 class ReceiverSocket {
     std::intptr_t fd=-1;
     std::array<std::uint32_t,profiles.size()> peerHost{};
     std::array<std::uint16_t,profiles.size()> peerPort{};
+    std::array<size_t,profiles.size()> peerCounts{};
+    std::array<std::array<std::uint64_t,64>,profiles.size()> peerDeviceKeys{};
     std::array<bool,profiles.size()> peerValid{};
 public:
     ReceiverSocket()=default;
@@ -68,6 +71,6 @@ public:
     bool openAt(std::uint32_t host);
     bool ready() const {return fd!=-1;}
     bool drain(Slots& slots,Millis ticks);
-    void broadcast(const Slots& slots,const Snapshot& snapshot,Millis now);
+    void broadcast(const Slots& slots,const Snapshot& snapshot,unsigned intervalSeconds,bool forceRefresh);
 };
 } // namespace wt

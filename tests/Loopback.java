@@ -6,6 +6,11 @@ import java.security.GeneralSecurityException;
 public class Loopback {
     private static final String KEY="-00010203-04050607-08090A0B-0C0D0E0F";
     static void check(boolean ok) { if (!ok) throw new AssertionError(); }
+    static long stableKey(String id) {
+        long hash=0xcbf29ce484222325L;
+        for (int i=0;i<id.length();i++) { hash^=(id.charAt(i)&0xff); hash*=0x100000001b3L; }
+        return hash&0x00ffffffffffffffL;
+    }
     public static void main(String[] args) throws Exception {
         check(Protocol.percent(0,100)==0 && Protocol.percent(90,90)==100);
         check(Protocol.percent(-1,100)==-1 && Protocol.percent(1,0)==-1);
@@ -32,6 +37,25 @@ public class Loopback {
                 socket.receive(ack);
                 byte[] reply=Arrays.copyOf(ack.getData(),ack.getLength());
                 check(proto.confirmed(reply,p));
+                boolean gotControl=false, gotStatus=false;
+                long until=System.currentTimeMillis()+2000;
+                while (System.currentTimeMillis()<until && (!gotControl || !gotStatus)) {
+                    DatagramPacket update=new DatagramPacket(new byte[Protocol.SIZE],Protocol.SIZE);
+                    socket.receive(update);
+                    byte[] message=Arrays.copyOf(update.getData(),update.getLength());
+                    Protocol.Control control=proto.control(message);
+                    if (control!=null) {
+                        check(control.intervalSeconds==75 && control.forceRefresh);
+                        gotControl=true;
+                    }
+                    Protocol.Status status=proto.status(message);
+                    if (status!=null) {
+                        check(status.index==0 && status.deviceKey==stableKey("TEST-DEVICE") &&
+                              status.level==55 && status.visible && !status.charging);
+                        gotStatus=true;
+                    }
+                }
+                check(gotControl && gotStatus);
                 p[9]^=1;
                 check(!proto.confirmed(reply,p));
                 reply[20]^=1;
@@ -39,6 +63,6 @@ public class Loopback {
                 catch (GeneralSecurityException expected) {}
             }
         }
-        System.out.println("PASS  Android Java -> UDP -> C++ -> encrypted ACK, five slots");
+        System.out.println("PASS  Android Java <-> C++ UDP: ACK, refresh controls, battery status and stable device keys");
     }
 }
