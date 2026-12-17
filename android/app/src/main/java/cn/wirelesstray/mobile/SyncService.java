@@ -39,6 +39,17 @@ public final class SyncService extends Service {
     private static final int ID=102;
     private static final String ALERT_CHANNEL="battery_alerts";
     private boolean inFlight;
+    static volatile boolean activityVisible;
+    private long lastTick;
+    private final Map<Long,String> lastCheck=new HashMap<>();
+    private final Runnable backgroundTest=()->{
+        DebugLog.add(this,"TEST deadline reached activityVisible="+activityVisible+runtimeState());
+        if(!running)return;
+        if(activityVisible){DebugLog.add(this,"TEST cancelled: activity visible");return;}
+        soundBands.remove(SELF); retryAfter.remove(SELF);
+        readBattery(registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED)));
+        if(level>=0)updateDevice(SELF,level,charging);
+    };
     static volatile String status="未启动";
     static volatile boolean running;
     static volatile String devicesText="本机设备\n同步开始后显示";
@@ -79,7 +90,7 @@ public final class SyncService extends Service {
         if(player!=null) {player.release();player=null;}
         releaseFocus();
         pending.remove(job.id);
-        if(ok) soundBands.put(job.id,job.band);
+        if(ok && activeBand(job.id)==job.band) soundBands.put(job.id,job.band);
         else retryAfter.put(job.id,android.os.SystemClock.elapsedRealtime()+10000);
         DebugLog.add(this,"audio result id="+job.id+" band="+job.band+" success="+ok);
         playNext();
@@ -104,7 +115,7 @@ public final class SyncService extends Service {
             ui.postDelayed(audioTimeout,30000);
             player.setDataSource(new java.io.File(android.net.Uri.parse(path).getPath()).getAbsolutePath());
             player.setOnCompletionListener(m->{if(player==m)finishAudio(job,true);});
-            player.setOnErrorListener((m,a,b)->{android.util.Log.e("WirelessTray","Playback error "+a+":"+b);if(player==m)finishAudio(job,false);return true;});
+            player.setOnErrorListener((m,a,b)->{android.util.Log.e("WirelessTray","Playback error "+a+":"+b);DebugLog.add(this,"audio error id="+job.id+" what="+a+" extra="+b);if(player==m)finishAudio(job,false);return true;});
             player.setOnPreparedListener(m->{if(player!=m)return;try {m.start();DebugLog.add(this,"audio started id="+job.id);}catch(RuntimeException e){DebugLog.add(this,"audio start error "+e.getClass().getSimpleName());finishAudio(job,false);}}); player.prepareAsync();
         } catch(Exception e) {android.util.Log.e("WirelessTray","Cannot play recording",e);DebugLog.add(this,"audio exception "+e.getClass().getSimpleName());finishAudio(job,false);}
     }
@@ -143,6 +154,10 @@ public final class SyncService extends Service {
     }
     @Override public int onStartCommand(Intent intent,int flags,int id) {
         if (intent!=null && "stop".equals(intent.getAction())) {stopSelf();return START_NOT_STICKY;}
+        if(intent!=null && "debug_test".equals(intent.getAction()) && running){
+            ui.removeCallbacks(backgroundTest);ui.postDelayed(backgroundTest,20000);
+            DebugLog.add(this,"TEST armed 20s: actual self battery, reset self alert only at deadline");return START_STICKY;
+        }
         status="正在连接电脑…";
         if (Build.VERSION.SDK_INT>=29)
             startForeground(ID,notification(status),ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE | ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
@@ -187,17 +202,24 @@ public final class SyncService extends Service {
         ui.removeCallbacks(send);
         ui.postDelayed(send,delay);
     }
+    private int activeBand(long index){
+        int value=deviceLevels.getOrDefault(index,-1);
+        SharedPreferences p=getSharedPreferences("settings",MODE_PRIVATE);
+        return value<0?0:value<=p.getInt("red",15)?2:value<=p.getInt("yellow",30)?1:0;
+    }
     private void alert(long index,int level) {
         SharedPreferences p=getSharedPreferences("settings",MODE_PRIVATE);
         int yellow=p.getInt("yellow",30), red=p.getInt("red",15);
-        if(level<0) return;
+        if(level<0 || level>100 || red<0 || yellow>100 || red>=yellow) return;
         int band=level<=red?2:level<=yellow?1:0;
         boolean soundEnabled=p.getBoolean("sound_"+index,p.getBoolean("sound",false));
         boolean notifyEnabled=p.getBoolean("notify_"+index,p.getBoolean("notify",true));
         int oldSound=soundBands.getOrDefault(index,0),oldNotice=noticeBands.getOrDefault(index,0);
         String path=p.getString("recording","");
         if(!path.isEmpty() && !new java.io.File(android.net.Uri.parse(path).getPath()).isFile()) path="";
-        DebugLog.add(this,"check id="+index+" name="+deviceName(index)+" level="+level+" yellow="+yellow+" red="+red+" source=local globalSound="+p.getBoolean("sound",false)+" override="+p.contains("sound_"+index)+" effectiveSound="+soundEnabled+" notify="+notifyEnabled+" band="+band+" previous="+oldSound+" pending="+pending.containsKey(index)+" fileExists="+!path.isEmpty()+runtimeState()+" mediaVolume="+getSystemService(android.media.AudioManager.class).getStreamVolume(android.media.AudioManager.STREAM_MUSIC));
+        String decision=!soundEnabled?"disabled":band==0?"normal":band<=oldSound?"already_completed":path.isEmpty()?"missing_file":pending.containsKey(index)?"pending":android.os.SystemClock.elapsedRealtime()<retryAfter.getOrDefault(index,0L)?"retry_wait":"enqueue";
+        String check="check id="+index+" name="+deviceName(index)+" level="+level+" yellow="+yellow+" red="+red+" source=local globalSound="+p.getBoolean("sound",false)+" override="+p.contains("sound_"+index)+" effectiveSound="+soundEnabled+" notify="+notifyEnabled+" band="+band+" previous="+oldSound+" pending="+pending.containsKey(index)+" fileExists="+!path.isEmpty()+runtimeState()+" mediaVolume="+getSystemService(android.media.AudioManager.class).getStreamVolume(android.media.AudioManager.STREAM_MUSIC)+" activityVisible="+activityVisible+" decision="+decision;
+        if(!check.equals(lastCheck.put(index,check))) DebugLog.add(this,check);
         if(!soundEnabled || band<oldSound) soundBands.put(index,soundEnabled?band:0);
         noticeBands.put(index,notifyEnabled&&notifications.areNotificationsEnabled()?band:0);
         if(soundEnabled && band>oldSound && !path.isEmpty() && !pending.containsKey(index) && android.os.SystemClock.elapsedRealtime()>=retryAfter.getOrDefault(index,0L)) {pending.put(index,band);audioQueue.add(new AudioJob(index,band,path));DebugLog.add(this,"audio queued id="+index);playNext();}
@@ -223,6 +245,8 @@ public final class SyncService extends Service {
     private final Runnable send=()->{
         if(!running)return;
         schedule(2000);
+        long now=android.os.SystemClock.elapsedRealtime();
+        if(now-lastTick>=30000){DebugLog.add(this,"service heartbeat activityVisible="+activityVisible+runtimeState());lastTick=now;}
         for(Map.Entry<Long,Long> e:seen.entrySet()) if(e.getKey()!=SELF && android.os.SystemClock.elapsedRealtime()-e.getValue()>90000) deviceLevels.put(e.getKey(),-1);
         // Refresh the sticky system reading after sleep even if a change broadcast was deferred.
         if(android.os.SystemClock.elapsedRealtime()>=nextRead || level<0) {readBattery(registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED)));nextRead=android.os.SystemClock.elapsedRealtime()+remoteSeconds*1000L;}

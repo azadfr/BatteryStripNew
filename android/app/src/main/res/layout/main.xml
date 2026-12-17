@@ -35,6 +35,7 @@
             android:text="录制 / 更新告警录音" style="?android:attr/borderlessButtonStyle" android:textColor="#006E62"/>
         <Button android:id="@+id/saveAlerts" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="保存告警设置"/>
         <CheckBox android:id="@+id/debug" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="启用 Debug 告警日志"/>
+        <Button android:id="@+id/backgroundTest" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="20秒后台本机告警测试"/>
         <Button android:id="@+id/copyDebug" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="查看 / 复制调试日志"/>
         <LinearLayout style="@style/Label" android:id="@+id/deviceSettings" android:orientation="vertical"
             android:background="@drawable/card" android:padding="14dp">
