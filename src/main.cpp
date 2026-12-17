@@ -222,8 +222,8 @@ struct App {
         snapshot=hardware;
         mobile.addTo(snapshot,now);
         checkAlerts();
-        mobile.socket.broadcast(mobile.slots,snapshot,now,opt.seconds,refreshSerial);
         snapshot.applyNames(aliasOf);
+        mobile.socket.broadcast(mobile.slots,snapshot,now,opt.seconds,refreshSerial);
         snapshot.finish();
         snapshot.diagnostics+=L"\r\n当前列表（未包含硬件路径、序列号、蓝牙地址或配对码）\r\n";
         for (const auto& d:snapshot.devices)

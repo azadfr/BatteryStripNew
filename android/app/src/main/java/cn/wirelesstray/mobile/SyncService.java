@@ -45,6 +45,9 @@ public final class SyncService extends Service {
     static final Map<Long,Integer> deviceLevels=new java.util.concurrent.ConcurrentHashMap<>();
     static final long SELF=0;
     private int remoteSeconds=120, refreshSerial=-1;
+    private int failures;
+    private long lastConfirmed;
+    private ConnectivityManager.NetworkCallback networkCallback;
     private final Map<Long,Long> seen=new HashMap<>();
     private long nextRead=0;
     private final Handler ui=new Handler(Looper.getMainLooper());
@@ -56,8 +59,23 @@ public final class SyncService extends Service {
     private volatile int generation;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
-    private final Map<Long,Integer> lastLevels=new HashMap<>();
+
     private MediaPlayer player;
+    private final java.util.ArrayDeque<String> audioQueue=new java.util.ArrayDeque<>();
+    static final Map<Long,String> names=new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<Long,Integer> soundBands=new HashMap<>(), noticeBands=new HashMap<>();
+    private void playNext() {
+        if(player!=null || audioQueue.isEmpty()) return;
+        String path=audioQueue.remove();
+        try {
+            player=new MediaPlayer();
+            player.setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build());
+            player.setDataSource(new java.io.File(android.net.Uri.parse(path).getPath()).getAbsolutePath());
+            player.setOnCompletionListener(m->{m.release();player=null;playNext();});
+            player.setOnErrorListener((m,a,b)->{android.util.Log.e("WirelessTray","Playback error "+a+":"+b);m.release();player=null;playNext();return true;});
+            player.setOnPreparedListener(MediaPlayer::start); player.prepareAsync();
+        } catch(Exception e) {android.util.Log.e("WirelessTray","Cannot play recording",e);if(player!=null)player.release();player=null;playNext();}
+    }
 
     private Notification notification(String text) {
         int flags=PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
@@ -70,6 +88,8 @@ public final class SyncService extends Service {
                 this,android.R.drawable.ic_menu_close_clear_cancel),"停止",stop).build()).build();
     }
     private void display(String text) {
+        PowerManager power=getSystemService(PowerManager.class);
+        if(!power.isIgnoringBatteryOptimizations(getPackageName())) text+=" · 建议关闭电池优化";
         status=text;
         if (notifications.areNotificationsEnabled()) notifications.notify(ID,notification(text));
     }
@@ -83,6 +103,11 @@ public final class SyncService extends Service {
         wifiLock=wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF,"WirelessTray:wifi");
         notifications.createNotificationChannel(new NotificationChannel(CHANNEL,"电量同步",NotificationManager.IMPORTANCE_LOW));
         notifications.createNotificationChannel(new NotificationChannel(ALERT_CHANNEL,"电量阈值提醒",NotificationManager.IMPORTANCE_HIGH));
+        networkCallback=new ConnectivityManager.NetworkCallback(){
+            @Override public void onAvailable(Network network){ui.post(()->{if(running)schedule(0);});}
+            @Override public void onLost(Network network){ui.post(()->{if(running)schedule(0);});}
+        };
+        getSystemService(ConnectivityManager.class).registerNetworkCallback(new android.net.NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(),networkCallback);
     }
     @Override public int onStartCommand(Intent intent,int flags,int id) {
         if (intent!=null && "stop".equals(intent.getAction())) {stopSelf();return START_NOT_STICKY;}
@@ -118,7 +143,7 @@ public final class SyncService extends Service {
     }
     private final BroadcastReceiver receiver=new BroadcastReceiver(){
         @Override public void onReceive(Context context,Intent it) {
-            if (readBattery(it)) schedule(0);
+            if (readBattery(it)) {if(level>=0) updateDevice(SELF,level,charging);schedule(0);}
         }
     };
     private long interval() {
@@ -133,30 +158,28 @@ public final class SyncService extends Service {
         SharedPreferences p=getSharedPreferences("settings",MODE_PRIVATE);
         int yellow=p.getInt("yellow",30), red=p.getInt("red",15);
         if(level<0) return;
-        int threshold=level<=red?red:level<=yellow?yellow:-1;
-        int previous=lastLevels.containsKey(index)?lastLevels.get(index):101;
-        if (threshold<0) { lastLevels.put(index,level); return; }
-        if (previous<=threshold) { lastLevels.put(index,level); return; }
-        lastLevels.put(index,level);
+        int band=level<=red?2:level<=yellow?1:0;
         boolean soundEnabled=p.getBoolean("sound_"+index,p.getBoolean("sound",false));
         boolean notifyEnabled=p.getBoolean("notify_"+index,p.getBoolean("notify",true));
-        if (soundEnabled) {
-            String path=p.getString("recording","");
-            if (!path.isEmpty()) try { if (player!=null) player.release(); player=MediaPlayer.create(this,android.net.Uri.parse(path)); if (player!=null) player.start(); } catch (RuntimeException ignored) {}
-        }
-        if (notifyEnabled && notifications.areNotificationsEnabled()) {
+        int oldSound=soundBands.getOrDefault(index,0),oldNotice=noticeBands.getOrDefault(index,0);
+        String path=p.getString("recording","");
+        if(!path.isEmpty() && !new java.io.File(android.net.Uri.parse(path).getPath()).isFile()) path="";
+        soundBands.put(index,soundEnabled&&!path.isEmpty()?band:0);
+        noticeBands.put(index,notifyEnabled&&notifications.areNotificationsEnabled()?band:0);
+        if(soundEnabled && band>oldSound && !path.isEmpty()) {audioQueue.add(path);playNext();}
+        if (notifyEnabled && band>oldNotice && notifications.areNotificationsEnabled()) {
             notifications.notify("device-"+index,200,new Notification.Builder(this,ALERT_CHANNEL)
                 .setSmallIcon(R.drawable.status).setContentTitle("电量阈值提醒")
                 .setContentText(deviceName(index)+" 电量 "+level+"%")
                 .setAutoCancel(true).build());
         }
     }
-    static String deviceName(long id) {return id==SELF?"本机":"设备 "+Long.toUnsignedString(id,16);}
+    static String deviceName(long id) {return names.getOrDefault(id,id==SELF?"本机":"设备 "+Long.toUnsignedString(id,16));}
     private void updateDevice(long index,int value,boolean power) {
         deviceLevels.put(index,value);
         seen.put(index,android.os.SystemClock.elapsedRealtime());
         StringBuilder text=new StringBuilder("本机设备  ").append(level).append("%").append(charging?"  充电中":"");
-        synchronized (lastLevels) {
+        synchronized (soundBands) {
             alert(index,value);
             text.append("\n电脑端设备");
             for (Map.Entry<Long,Integer> e:deviceLevels.entrySet()) if(e.getKey()!=SELF) text.append("\n").append(deviceName(e.getKey())).append("  ").append(e.getValue()).append("%");
@@ -165,11 +188,13 @@ public final class SyncService extends Service {
     }
     private final Runnable send=()->{
         schedule(2000);
-        for(Map.Entry<Long,Long> e:seen.entrySet()) if(e.getKey()!=SELF && android.os.SystemClock.elapsedRealtime()-e.getValue()>15000) deviceLevels.put(e.getKey(),-1);
-        if (inFlight) return;
+        for(Map.Entry<Long,Long> e:seen.entrySet()) if(e.getKey()!=SELF && android.os.SystemClock.elapsedRealtime()-e.getValue()>90000) deviceLevels.put(e.getKey(),-1);
         // Refresh the sticky system reading after sleep even if a change broadcast was deferred.
         if(android.os.SystemClock.elapsedRealtime()>=nextRead || level<0) {readBattery(registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED)));nextRead=android.os.SystemClock.elapsedRealtime()+remoteSeconds*1000L;}
+        for(Map.Entry<Long,Integer> e:deviceLevels.entrySet()) if(e.getKey()!=SELF && e.getValue()>=0) alert(e.getKey(),e.getValue());
         if (level<0) {display("暂时无法读取系统电量");return;}
+        updateDevice(SELF,level,charging);
+        if (inFlight) return;
         Protocol dest=target;
         int percent=level, session=generation;
         boolean power=charging;
@@ -177,7 +202,7 @@ public final class SyncService extends Service {
         io.execute(()->{
             if (generation!=session) { ui.post(()->inFlight=false); return; }
             String result=sync(dest,percent,power,session);
-            ui.post(()->{inFlight=false; if (generation==session) { updateDevice(SELF,percent,power); display(result); if(nextRead==0) schedule(0); }});
+            ui.post(()->{inFlight=false; if (generation==session) { if(result.endsWith("电脑已确认")){ failures=0; lastConfirmed=android.os.SystemClock.elapsedRealtime(); display(result); } else { failures++; display(lastConfirmed>0 && android.os.SystemClock.elapsedRealtime()-lastConfirmed<90000 ? "连接波动，正在重试（"+failures+"）" : result); } if(nextRead==0) schedule(0); }});
         });
     };
 
@@ -197,11 +222,11 @@ public final class SyncService extends Service {
             if (wifi==null) return "等待 Wi-Fi 连接";
             wifi.bindSocket(socket);
             if (dest.exchange(socket,Protocol.payload(System.currentTimeMillis(),percent,power))) {
-                for (int i=0;i<65;i++) try {
+                for (int i=0;i<129;i++) try {
                     Protocol.Status update=dest.receiveStatus(socket);
                     if (update==null) continue;
-                    if(update.seconds>0) {ui.post(()->{if(generation==session){if(remoteSeconds!=update.seconds || refreshSerial!=update.refresh){remoteSeconds=update.seconds;refreshSerial=update.refresh;nextRead=0;schedule(0);}}});break;}
-                    ui.post(()->{if (generation==session) {long own=0xcbf29ce484222325L; for(char c:("MOBILE-"+dest.slot).toCharArray()){own^=c;own*=0x100000001b3L;} if(update.index!=own) updateDevice(update.index,update.level,update.charging);}});
+                    if(update.seconds>0) {ui.post(()->{if(generation==session){if(remoteSeconds!=update.seconds || refreshSerial!=update.refresh){remoteSeconds=update.seconds;refreshSerial=update.refresh;nextRead=0;schedule(0);}}});continue;}
+                    ui.post(()->{if (generation==session) {long own=0xcbf29ce484222325L; for(char c:("MOBILE-"+dest.slot).toCharArray()){own^=c;own*=0x100000001b3L;} if(update.name!=null) names.put(update.index==own?SELF:update.index,update.name); else if(update.index!=own) updateDevice(update.index,update.level,update.charging);}});
                 } catch (SocketTimeoutException done) { break; }
                 String time=new SimpleDateFormat("HH:mm:ss",Locale.CHINA).format(new Date());
                 return Protocol.NAMES[dest.slot-1]+"  ·  "+percent+"%"+(power?"  充电中":"")+"  ·  "+time+" 电脑已确认";
@@ -217,6 +242,8 @@ public final class SyncService extends Service {
     }
     @Override public void onDestroy() {
         generation++;
+        if(networkCallback!=null)getSystemService(ConnectivityManager.class).unregisterNetworkCallback(networkCallback);
+        audioQueue.clear();
         ui.removeCallbacksAndMessages(null);
         if (registered) unregisterReceiver(receiver);
         io.shutdownNow();

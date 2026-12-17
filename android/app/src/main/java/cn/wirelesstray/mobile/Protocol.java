@@ -17,7 +17,7 @@ import javax.crypto.spec.SecretKeySpec;
 final class Protocol {
     static final int PORT = 47821, SIZE = 43;
     static final class Status {
-        final long index; final int level, seconds, refresh; final boolean charging;
+        final long index; final int level, seconds, refresh; final boolean charging; String name;
         Status(long index,int level,boolean charging,int seconds,int refresh) {this.index=index;this.level=level;this.charging=charging;this.seconds=seconds;this.refresh=refresh;}
     }
     static final String[] NAMES = {"红米 K80 Pro", "小新 Pad Pro 2022", "魅族 20 classic",
@@ -83,6 +83,11 @@ final class Protocol {
         return confirmed(Arrays.copyOf(answer,packet.getLength()),body);
     }
     Status status(byte[] wire) throws GeneralSecurityException {
+        if (wire.length>=41 && wire.length<=553 && wire[0]=='W' && wire[1]=='T' && wire[2]=='1' && wire[3]=='N' && wire[4]==slot) {
+            byte[] body=cipher(Cipher.DECRYPT_MODE,wire).doFinal(Arrays.copyOfRange(wire,17,wire.length));
+            Status result=new Status(ByteBuffer.wrap(body).getLong(),-1,false,0,0);
+            result.name=new String(body,8,body.length-8,java.nio.charset.StandardCharsets.UTF_8); return result;
+        }
         if (wire.length != SIZE || wire[0]!='W' || wire[1]!='T' || wire[2]!='1' ||
             (wire[3]!='D' && wire[3]!='C') || wire[4]!=slot) return null;
         byte[] body = cipher(Cipher.DECRYPT_MODE,wire).doFinal(Arrays.copyOfRange(wire,17,SIZE));
@@ -93,12 +98,11 @@ final class Protocol {
         return new Status(id,level<=100?level:-1,(b.get()&1)!=0,0,0);
     }
     Status receiveStatus(DatagramSocket socket) throws IOException, GeneralSecurityException {
-        socket.setSoTimeout(350);
-        byte[] answer=new byte[SIZE];
+        socket.setSoTimeout(1000);
+        byte[] answer=new byte[554];
         DatagramPacket packet=new DatagramPacket(answer,answer.length);
         socket.receive(packet);
-        if (packet.getLength()!=SIZE) return null;
-        return status(Arrays.copyOf(answer,SIZE));
+        return status(Arrays.copyOf(answer,packet.getLength()));
     }
 
     boolean confirmed(byte[] wire, byte[] body) throws GeneralSecurityException {

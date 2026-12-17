@@ -1,4 +1,6 @@
 #include "mobile.hpp"
+#include <codecvt>
+#include <locale>
 #ifdef _WIN32
 #include "win.hpp"
 #include <winsock2.h>
@@ -22,9 +24,9 @@ bool randomBytes(std::uint8_t* data,unsigned size) {
 }
 
 // Authenticated header (magic, direction, slot), 12-byte IV, 10-byte body, 16-byte tag.
-bool cryptPacket(bool encrypt,Secret key,Packet& packet,Payload& plain) {
-    auto header=packet.data(),iv=header+5,body=iv+12,tag=body+10;
-    auto input=encrypt?plain.data():body,output=encrypt?body:plain.data();
+static bool cryptBody(bool encrypt,Secret key,std::uint8_t* header,std::uint8_t* plain,unsigned size) {
+    auto iv=header+5,body=iv+12,tag=body+size;
+    auto input=encrypt?plain:body,output=encrypt?body:plain;
 #ifdef _WIN32
     BCRYPT_ALG_HANDLE algorithm=nullptr;
     BCRYPT_KEY_HANDLE handle=nullptr;
@@ -39,7 +41,7 @@ bool cryptPacket(bool encrypt,Secret key,Packet& packet,Payload& plain) {
         info.pbTag=tag;info.cbTag=16;
         ULONG used=0;
         auto transform=encrypt?BCryptEncrypt:BCryptDecrypt;
-        ok=transform(handle,input,10,&info,nullptr,0,output,10,&used,0)==0 && used==10;
+        ok=transform(handle,input,size,&info,nullptr,0,output,size,&used,0)==0 && used==size;
         BCryptDestroyKey(handle);
     }
     BCryptCloseAlgorithmProvider(algorithm,0);
@@ -53,7 +55,7 @@ bool cryptPacket(bool encrypt,Secret key,Packet& packet,Payload& plain) {
     unsigned char finalBlock[16]{};
     bool ok=EVP_CipherInit_ex(ctx,EVP_aes_128_gcm(),nullptr,key.data(),iv,encrypt)==1 &&
         EVP_CipherUpdate(ctx,nullptr,&n,header,5)==1 &&
-        EVP_CipherUpdate(ctx,output,&n,input,10)==1 && n==10 &&
+        EVP_CipherUpdate(ctx,output,&n,input,int(size))==1 && n==int(size) &&
         (encrypt || EVP_CIPHER_CTX_ctrl(ctx,EVP_CTRL_GCM_SET_TAG,16,tag)==1) &&
         EVP_CipherFinal_ex(ctx,finalBlock,&n)==1 && n==0 &&
         (!encrypt || EVP_CIPHER_CTX_ctrl(ctx,EVP_CTRL_GCM_GET_TAG,16,tag)==1);
@@ -61,6 +63,8 @@ bool cryptPacket(bool encrypt,Secret key,Packet& packet,Payload& plain) {
     return ok;
 #endif
 }
+
+bool cryptPacket(bool encrypt,Secret key,Packet& packet,Payload& plain) {return cryptBody(encrypt,key,packet.data(),plain.data(),unsigned(plain.size()));}
 
 bool processPacket(Slots& slots,Packet& wire,Millis now,Millis ticks) {
     if (wire[0]!='W' || wire[1]!='T' || wire[2]!='1' || wire[3]!='R' ||
@@ -168,6 +172,23 @@ void ReceiverSocket::broadcast(const Slots& slots,const Snapshot& snapshot,Milli
             if (!cryptPacket(true,*slots[recipient].key,wire,body)) continue;
             sockaddr_in peer{}; peer.sin_family=AF_INET; peer.sin_port=htons(peerPort[recipient]); peer.sin_addr.s_addr=htonl(peerHost[recipient]);
             sendto(fd,reinterpret_cast<const char*>(wire.data()),int(wire.size()),0,reinterpret_cast<sockaddr*>(&peer),sizeof(peer));
+            if (d) {
+                try {
+#ifdef _WIN32
+                    std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>> converter;
+#else
+                    std::wstring_convert<std::codecvt_utf8<wchar_t>> converter;
+#endif
+                    auto name=converter.to_bytes(d->name);
+                    if (name.size()>512) continue;
+                    std::vector<std::uint8_t> plain(8+name.size()), packet(33+plain.size());
+                    std::copy_n(body.begin(),8,plain.begin());
+                    std::copy(name.begin(),name.end(),plain.begin()+8);
+                    std::copy_n(wire.begin(),5,packet.begin()); packet[3]='N';
+                    if (randomBytes(packet.data()+5,12) && cryptBody(true,*slots[recipient].key,packet.data(),plain.data(),unsigned(plain.size())))
+                        sendto(fd,reinterpret_cast<const char*>(packet.data()),int(packet.size()),0,reinterpret_cast<sockaddr*>(&peer),sizeof(peer));
+                } catch (const std::range_error&) {}
+            }
         }
     }
 }
