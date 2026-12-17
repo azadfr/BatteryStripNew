@@ -40,7 +40,9 @@ public final class SyncService extends Service {
     private static final String ALERT_CHANNEL="battery_alerts";
     private boolean inFlight;
     static volatile boolean activityVisible;
-    private long lastTick, expectedTick, testDue;
+    private long lastTick, expectedTick, testDue, nextLocalRead;
+    private final Map<Long,Integer> observedBands=new HashMap<>();
+    private int lastYellow=-1,lastRed=-1;
     private volatile boolean destroyed;
     private android.os.HandlerThread worker;
     private final Map<Long,String> lastCheck=new HashMap<>();
@@ -49,6 +51,7 @@ public final class SyncService extends Service {
         DebugLog.add(this,"TEST deadline reached lateMs="+Math.max(0,android.os.SystemClock.elapsedRealtime()-testDue)+" activityVisible="+activityVisible+runtimeState());
         if(!running || destroyed)return;
         soundBands.remove(SELF); retryAfter.remove(SELF);
+        DebugLog.add(this,"TEST explicit reset (not a real threshold crossing)");
         readBattery(registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED)));
         if(level>=0)updateDevice(SELF,level,charging);
     }
@@ -193,12 +196,13 @@ public final class SyncService extends Service {
         int state=it==null?0:it.getIntExtra(BatteryManager.EXTRA_STATUS,0);
         boolean plugged=state==BatteryManager.BATTERY_STATUS_CHARGING || state==BatteryManager.BATTERY_STATUS_FULL;
         boolean changed=level!=next || charging!=plugged;
+        if(next>=0 && next!=level) DebugLog.add(this,"battery level "+level+" -> "+next);
         level=next;charging=plugged;
         return changed;
     }
     private final BroadcastReceiver receiver=new BroadcastReceiver(){
         @Override public void onReceive(Context context,Intent it) {
-            if (!destroyed && running && readBattery(it)) {DebugLog.add(SyncService.this,"battery broadcast level="+level+runtimeState());if(level>=0) updateDevice(SELF,level,charging);schedule(0);}
+            if (!destroyed && running && readBattery(it)) {if(level>=0) updateDevice(SELF,level,charging);schedule(0); }
         }
     };
     private long interval() {
@@ -220,15 +224,25 @@ public final class SyncService extends Service {
         SharedPreferences p=getSharedPreferences("settings",MODE_PRIVATE);
         int yellow=p.getInt("yellow",30), red=p.getInt("red",15);
         if(level<0 || level>100 || red<0 || yellow>100 || red>=yellow) return;
+        if(yellow!=lastYellow || red!=lastRed){
+            soundBands.clear(); noticeBands.clear(); observedBands.clear(); retryAfter.clear(); lastCheck.clear();
+            lastYellow=yellow;lastRed=red;
+            DebugLog.add(this,"threshold configuration changed yellow="+yellow+" red="+red);
+        }
         int band=level<=red?2:level<=yellow?1:0;
+        Integer prior=observedBands.put(index,band);
+        if(prior==null || prior!=band){
+            DebugLog.add(this,"band transition id="+index+" level="+level+" yellow="+yellow+" red="+red+" from="+prior+" to="+band+runtimeState());
+            if(prior!=null && band>prior){soundBands.put(index,Math.min(soundBands.getOrDefault(index,0),prior));retryAfter.remove(index);}
+        }
         boolean soundEnabled=p.getBoolean("sound_"+index,p.getBoolean("sound",false));
         boolean notifyEnabled=p.getBoolean("notify_"+index,p.getBoolean("notify",true));
         int oldSound=soundBands.getOrDefault(index,0),oldNotice=noticeBands.getOrDefault(index,0);
         String path=p.getString("recording","");
         if(!path.isEmpty() && !new java.io.File(android.net.Uri.parse(path).getPath()).isFile()) path="";
         String decision=!soundEnabled?"disabled":band==0?"normal":band<=oldSound?"already_completed":path.isEmpty()?"missing_file":pending.containsKey(index)?"pending":android.os.SystemClock.elapsedRealtime()<retryAfter.getOrDefault(index,0L)?"retry_wait":"enqueue";
-        String check="check id="+index+" name="+deviceName(index)+" level="+level+" yellow="+yellow+" red="+red+" source=local globalSound="+p.getBoolean("sound",false)+" override="+p.contains("sound_"+index)+" effectiveSound="+soundEnabled+" notify="+notifyEnabled+" band="+band+" previous="+oldSound+" pending="+pending.containsKey(index)+" fileExists="+!path.isEmpty()+runtimeState()+" mediaVolume="+getSystemService(android.media.AudioManager.class).getStreamVolume(android.media.AudioManager.STREAM_MUSIC)+" activityVisible="+activityVisible+" decision="+decision;
-        if(!check.equals(lastCheck.put(index,check))) DebugLog.add(this,check);
+        String check="decision id="+index+" band="+band+" previous="+oldSound+" reason="+decision;
+        if(!check.equals(lastCheck.put(index,check))) DebugLog.add(this,check+" level="+level+" yellow="+yellow+" red="+red+" visible="+activityVisible);
         if(!soundEnabled || band<oldSound) soundBands.put(index,soundEnabled?band:0);
         noticeBands.put(index,notifyEnabled&&notifications.areNotificationsEnabled()?band:0);
         if(soundEnabled && band>oldSound && !path.isEmpty() && !pending.containsKey(index) && android.os.SystemClock.elapsedRealtime()>=retryAfter.getOrDefault(index,0L)) {pending.put(index,band);audioQueue.add(new AudioJob(index,band,path));DebugLog.add(this,"audio queued id="+index);playNext();}
@@ -257,10 +271,16 @@ public final class SyncService extends Service {
         long late=now-expectedTick;
         if(late>3000){DebugLog.add(this,"monitor delayMs="+late+runtimeState());nextRead=0;}
         schedule(2000);
-        if(now-lastTick>=30000){DebugLog.add(this,"service heartbeat activityVisible="+activityVisible+runtimeState());lastTick=now;}
+        if(now-lastTick>=300000){DebugLog.add(this,"service heartbeat activityVisible="+activityVisible+runtimeState());lastTick=now;}
         for(Map.Entry<Long,Long> e:seen.entrySet()) if(e.getKey()!=SELF && android.os.SystemClock.elapsedRealtime()-e.getValue()>90000) deviceLevels.put(e.getKey(),-1);
         // Refresh the sticky system reading after sleep even if a change broadcast was deferred.
-        if(android.os.SystemClock.elapsedRealtime()>=nextRead || level<0) {readBattery(registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED)));nextRead=android.os.SystemClock.elapsedRealtime()+remoteSeconds*1000L;}
+        if(now>=nextLocalRead || now>=nextRead || level<0) {
+            Intent battery=registerReceiver(null,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if(battery!=null)readBattery(battery);
+            int capacity=getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            if(capacity>=0 && capacity<=100 && capacity!=level){DebugLog.add(this,"capacity poll "+level+" -> "+capacity);level=capacity;}
+            nextLocalRead=now+5000;nextRead=now+Math.max(1000L,remoteSeconds*1000L);
+        }
         for(Map.Entry<Long,Integer> e:deviceLevels.entrySet()) if(e.getKey()!=SELF && e.getValue()>=0) alert(e.getKey(),e.getValue());
         if (level<0) {display("暂时无法读取系统电量");return;}
         updateDevice(SELF,level,charging);

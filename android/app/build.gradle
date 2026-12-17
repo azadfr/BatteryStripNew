@@ -7,8 +7,8 @@ android {
         applicationId 'cn.wirelesstray.mobile'
         minSdk 26
         targetSdk 35
-        versionCode 10206
-        versionName '1.2.5-BackgroundFix'
+        versionCode 10207
+        versionName '1.2.6-ThresholdFix'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
